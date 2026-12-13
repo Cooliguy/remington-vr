@@ -107,7 +107,11 @@ jobs:
 
       - name: Export APK
         run: |
-          ~/godot/godot --headless --path . --install-android-build-template --export-release "Quest" build/RemingtonVR.apk
+          # Gradle occasionally fails to download dependencies; retry a couple of times
+          for i in 1 2 3; do
+            ~/godot/godot --headless --path . --install-android-build-template --export-release "Quest" build/RemingtonVR.apk && test -s build/RemingtonVR.apk && break
+            echo "APK export attempt $i failed, retrying in 20s"; sleep 20
+          done
           test -s build/RemingtonVR.apk
           ls -la build
 
