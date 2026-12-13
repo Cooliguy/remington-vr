@@ -7,6 +7,7 @@ extends Node3D
 
 const LP := preload("res://game/core/lowpoly.gd")
 const Bone := preload("res://game/ragdoll/dummy_bone.gd")
+const Skins := preload("res://game/ragdoll/skins/skins.gd")
 
 const BODY_COL := Color(0.86, 0.71, 0.33)
 const JOINT_COL := Color(0.18, 0.18, 0.2)
@@ -45,6 +46,11 @@ const DAMAGE := {"head": 130.0, "neck": 90.0, "chest": 70.0, "belly": 55.0, "pel
 const LIMB_DAMAGE := 22.0
 
 var bones := {}
+## Look + extras. "default" | "len" | "thepa". Set before adding to the tree.
+var skin := "default"
+var green_blood := false
+var skin_node: Node3D = null     # extras (Len's joints, smoke, leaf aura...)
+var pose_override := {}         # part -> Vector3 degrees, replaces the mood pose (Len smoking)
 var health := 100.0
 var dead := false
 var stun := 0.0
@@ -119,6 +125,13 @@ func _ready() -> void:
 			# joint ring at the top
 			LP.prism(st, Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0, h * 0.5 + 0.012, 0)), 6, 0.03, Vector2(r * 1.05, r * 1.05), Vector2(r * 1.05, r * 1.05), JOINT_COL, PI / 6.0)
 		mi.mesh = LP.finish(st, mat)
+		if skin != "default":
+			var sm: Mesh = Skins.part_mesh(skin, p[0], p[2], p[1])
+			if sm == null:
+				mi.visible = false
+			else:
+				mi.mesh = sm
+				mi.position = Skins.part_offset(skin, p[3])
 		b.add_child(cs)
 		b.add_child(mi)
 		add_child(b)
@@ -134,6 +147,8 @@ func _ready() -> void:
 			continue
 		_make_joint(bones[p[5]], bones[p[0]], p[6], base * p[7], p[8], base.basis)
 	_anchor = bones["pelvis"].global_position
+	if skin != "default":
+		Skins.add_extras(self)
 
 func _make_joint(a: RigidBody3D, b: RigidBody3D, kind: String, at: Vector3, params: Array, base_b: Basis) -> void:
 	var j: Joint3D
@@ -157,6 +172,13 @@ func _make_joint(a: RigidBody3D, b: RigidBody3D, kind: String, at: Vector3, para
 	j.node_a = j.get_path_to(a)
 	j.node_b = j.get_path_to(b)
 	_joints[b.part] = {"joint": j, "parent": a, "child": b, "at_p": a.to_local(at), "at_c": b.to_local(at)}
+
+## Blood system, tinted for this dummy (Len bleeds green).
+func _blood() -> Node:
+	var b := get_tree().get_first_node_in_group("blood")
+	if b:
+		b.green = green_blood
+	return b
 
 func _legs_intact() -> bool:
 	for n in ["thigh_l", "thigh_r", "shin_l", "shin_r", "foot_l", "foot_r"]:
@@ -253,7 +275,7 @@ func bullet_hit(bone: RigidBody3D, pos: Vector3, dir: Vector3, normal: Vector3, 
 		sever(bone.part, dir * 6.0 * energy)
 		if bone.part == "head":
 			_gibs(pos, dir, 7)
-	var blood := get_tree().get_first_node_in_group("blood")
+	var blood := _blood()
 	if blood:
 		blood.bullet_wound(pos, dir, normal, bone, false)
 		if bone.part == "head" and energy > 0.5:
@@ -266,7 +288,7 @@ func bullet_hit(bone: RigidBody3D, pos: Vector3, dir: Vector3, normal: Vector3, 
 func knife_hit(bone: RigidBody3D, pos: Vector3, dir: Vector3, normal: Vector3, dmg: float, sever_it: bool) -> void:
 	var mult := 1.0 if DAMAGE.has(bone.part) else 0.6
 	_damage(dmg * mult, 0.6)
-	var blood := get_tree().get_first_node_in_group("blood")
+	var blood := _blood()
 	if blood:
 		blood.bullet_wound(pos, dir, normal, bone, false)
 	if sever_it and bone.part in SEVERABLE and not severed.has(bone.part):
@@ -284,7 +306,7 @@ func hand_hit(bone: RigidBody3D, hand: RigidBody3D, rel_speed: float) -> void:
 	_damage((rel_speed - 2.0) * 4.0, 1.4 if rel_speed > 4.0 else 0.0)
 	if rel_speed > 3.5 and _blood_cd <= 0.0:
 		_blood_cd = 0.15
-		var blood := get_tree().get_first_node_in_group("blood")
+		var blood := _blood()
 		if blood:
 			var n := (bone.global_position - hand.global_position).normalized()
 			blood.splash(bone.global_position, rel_speed * 0.5, n)
@@ -298,7 +320,7 @@ func impact(bone: RigidBody3D, rel_speed: float) -> void:
 	_damage((rel_speed - 4.5) * 7.0, 1.5)
 	if _blood_cd <= 0.0:
 		_blood_cd = 0.2
-		var blood := get_tree().get_first_node_in_group("blood")
+		var blood := _blood()
 		if blood:
 			blood.splash(bone.global_position, rel_speed * 0.4)
 		var sfx := get_tree().get_first_node_in_group("sfx")
@@ -326,7 +348,7 @@ func sever(part: String, push := Vector3.ZERO) -> void:
 	_stump(child, info.at_c, out_c, r, false)
 	if push != Vector3.ZERO:
 		child.apply_central_impulse(push)
-	var blood := get_tree().get_first_node_in_group("blood")
+	var blood := _blood()
 	if blood:
 		blood.gusher(_gush_node(parent, info.at_p, out_p), 7.0 if part in ["neck", "head", "thigh_l", "thigh_r", "upper_arm_l", "upper_arm_r"] else 4.5, 1.6)
 		blood.gusher(_gush_node(child, info.at_c, out_c), 3.0, 0.9)
@@ -420,7 +442,7 @@ func _gibs(pos: Vector3, dir: Vector3, count: int) -> void:
 		g.body_entered.connect(func(_b):
 			var bl := get_tree().get_first_node_in_group("blood")
 			if bl and is_instance_valid(g) and g.linear_velocity.length() > 1.0:
-				bl.splat_at(g.global_position, Vector3.UP, null, randf_range(0.04, 0.08), true))
+				bl.splat_at(g.global_position, Vector3.UP, null, randf_range(0.04, 0.08), true, green_blood))
 
 
 # ------------------------------------------------------------------ muscles + mood
@@ -505,6 +527,8 @@ func _muscles(strength: float, delta: float) -> void:
 				e += Vector3(sin(_flail_t * 7.0 + ph) * 45.0, 0, cos(_flail_t * 5.0 + ph) * 25.0)
 			elif part.begins_with("lower_arm") or part.begins_with("shin"):
 				e += Vector3(sin(_flail_t * 9.0 + ph) * 35.0, 0, 0)
+		if pose_override.has(part):
+			e = pose_override[part]
 		if part == "head" and player and _fear < 0.7 and stun <= 0.0:
 			e += _look_offset(player)
 		var k := strength

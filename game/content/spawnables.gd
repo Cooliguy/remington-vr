@@ -14,8 +14,11 @@ const PARTS := ["scope", "suppressor", "bipod", "laser", "flash_hider", "barrel_
 
 static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 	match id:
-		"dummy":
+		"dummy", "len", "thepa":
 			var d: Node3D = Dummy.new()
+			if id != "dummy":
+				d.skin = id
+				d.name = id.capitalize()
 			d.transform = xf
 			parent.add_child(d)
 			return d

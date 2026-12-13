@@ -75,6 +75,9 @@ func _spawn_start_props() -> void:
 	Spawn.spawn_m4_parts(self, b2 + Vector3(-0.2, 0.0, 0.24), 0.0)
 	Spawn.spawn_round_row(self, b2 + Vector3(0.0, 0.0, -0.24), 0.0, 12, "round556")
 	Spawn.spawn("dummy", self, Transform3D(Basis(), Vector3(0.0, 0.0, -4.5)))
+	# the crew: Len (smoking) and Thepa, facing the bench
+	Spawn.spawn("len", self, Transform3D(Basis(Vector3.UP, 0.5), Vector3(-2.6, 0.0, -3.0)))
+	Spawn.spawn("thepa", self, Transform3D(Basis(Vector3.UP, -0.5), Vector3(4.4, 0.0, -3.2)))
 	Spawn.spawn("dummy", self, Transform3D(Basis(Vector3.UP, 0.4), Vector3(2.2, 0.0, -7.0)))
 
 func spawn_in_front(id: String, dist := 1.6) -> Node3D:
@@ -84,9 +87,9 @@ func spawn_in_front(id: String, dist := 1.6) -> Node3D:
 	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
 	var pos := Vector3(head.x, 0.0, head.z) + fwd * dist
 	match id:
-		"dummy":
+		"dummy", "len", "thepa":
 			var yaw := atan2(-fwd.x, -fwd.z)
-			return Spawn.spawn("dummy", self, Transform3D(Basis(Vector3.UP, yaw), pos))
+			return Spawn.spawn(id, self, Transform3D(Basis(Vector3.UP, yaw + PI), pos))
 		"remington", "m4":
 			return Spawn.spawn(id, self, Transform3D(Basis(Vector3.UP, atan2(-fwd.x, -fwd.z)), pos + Vector3(0, 1.2, 0) - fwd * 0.9))
 		"knife":
@@ -130,6 +133,10 @@ func menu_action(id: String) -> void:
 			var y4 := atan2(-f4.x, -f4.z)
 			_ammo_tray(c4, y4, Vector3(0.24, 0.02, 0.1))
 			Spawn.spawn_round_row(self, c4, y4, 10, "round556")
+		"spawn_len":
+			spawn_in_front("len", 1.8)
+		"spawn_thepa":
+			spawn_in_front("thepa", 1.8)
 		"spawn_knife":
 			spawn_in_front("knife", 0.6)
 		"spawn_attachments":

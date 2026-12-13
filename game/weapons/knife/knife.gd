@@ -203,7 +203,7 @@ func _stab(hit: Dictionary, v: Vector3, flying: bool) -> void:
 		_stick_to(bone, depth)
 		if is_instance_valid(d) and d.has_method("knife_hit"):
 			d.knife_hit(bone, hit.position, v.normalized(), hit.normal, 45.0 + v.length() * 6.0, false)
-		_bloody(hit.position)
+		_bloody(hit.position, is_instance_valid(d) and d.green_blood)
 		if sfx:
 			sfx.play("squish", hit.position, -2.0)
 			sfx.play("punch", hit.position, -8.0)
@@ -226,17 +226,18 @@ func _slash(hit: Dictionary, v: Vector3) -> void:
 		var sever: bool = speed > SEVER_SPEED and bone.part in SEVERABLE_BY_SLASH
 		d.knife_hit(bone, hit.position, v.normalized(), hit.normal, 18.0 + speed * 4.0, sever)
 	bone.apply_impulse(v.normalized() * minf(speed, 8.0) * 0.4, hit.position - bone.global_position)
-	_bloody(hit.position)
+	_bloody(hit.position, is_instance_valid(d) and d.green_blood)
 	var sfx := get_tree().get_first_node_in_group("sfx")
 	if sfx:
 		sfx.play("squish", hit.position, -4.0, 1.15)
 		sfx.play("whoosh", global_position, -10.0, 1.2)
 
 ## Blood smears on both sides of the blade near where it hit.
-func _bloody(at: Vector3) -> void:
+func _bloody(at: Vector3, green := false) -> void:
 	var blood := get_tree().get_first_node_in_group("blood")
 	if blood == null:
 		return
+	blood.green = green
 	var local := to_local(at)
 	var z := clampf(local.z, -0.23, -0.08)
 	for s in [-1.0, 1.0]:
@@ -297,6 +298,8 @@ func _unstick(with_gush: bool) -> void:
 			var tip := global_transform * TIP
 			var blood := get_tree().get_first_node_in_group("blood")
 			if blood:
+				var own = b.get_meta("dummy_owner") if b.has_meta("dummy_owner") else null
+				blood.green = own != null and is_instance_valid(own) and own.green_blood
 				var n := Node3D.new()
 				b.add_child(n)
 				var out := global_transform.basis.z.normalized()

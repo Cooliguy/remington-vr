@@ -12,7 +12,7 @@ const BANKS := {
 	"load": ["load"], "dry": ["dry"], "case": ["case"],
 	"punch": ["punch"], "punch_hard": ["punchhard"], "squish": ["squish"], "crunch": ["crunch"],
 	"metal": ["metal"], "whoosh": ["whoosh"], "gear": ["gear"],
-	"wood": ["wood"], "plastic": ["plastic"], "metal_drop": ["metaldrop"],
+	"wood": ["wood"], "cough": ["cough"], "plastic": ["plastic"], "metal_drop": ["metaldrop"],
 	"m4_shot": ["m4_shot", "m4_shotb"], "m4_mag_in": ["m4_mag_in"], "m4_mag_out": ["m4_mag_out"],
 	"m4_rack": ["m4_rack"], "m4_ch_return": ["m4_ch_return"], "m4_dry": ["m4_dry"],
 	"m4_safety": ["m4_safety", "m4_safety_off"],

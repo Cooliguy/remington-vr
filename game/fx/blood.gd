@@ -17,11 +17,18 @@ const MAX_DROPS := 320      # Quest 1 budget: each live drop = 1 raycast per phy
 const MAX_SPLATS := 180     # each splat is its own transparent draw call
 const GRAVITY := Vector3(0, -9.81, 0)
 const MASK := 1 | 2 | 4
+const RED_COL := Color(0.45, 0.01, 0.02)
+const GREEN_COL := Color(0.12, 0.55, 0.05)
 
 var _pos := PackedVector3Array()
 var _vel := PackedVector3Array()
 var _size := PackedFloat32Array()
 var _life := PackedFloat32Array()
+var _green := PackedByteArray()      # 1 = green blood (Len)
+## Set by whoever is about to spawn blood (dummies with green blood set this around their calls).
+var green := false
+var _splat_mats_green: Array[Material] = []
+var _drop_mat_green: Material
 var _mm: MultiMesh
 var _mmi: MultiMeshInstance3D
 var _splats: Array[MeshInstance3D] = []
@@ -38,13 +45,15 @@ func _ready() -> void:
 	add_to_group("blood")
 	_mm = MultiMesh.new()
 	_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_mm.use_colors = true
 	var drop_mesh := SphereMesh.new()
 	drop_mesh.radius = 0.5
 	drop_mesh.height = 1.0
 	drop_mesh.radial_segments = 6
 	drop_mesh.rings = 3
 	var dm := StandardMaterial3D.new()
-	dm.albedo_color = Color(0.45, 0.01, 0.02)
+	dm.albedo_color = Color(1, 1, 1)
+	dm.vertex_color_use_as_albedo = true
 	dm.roughness = 0.15
 	dm.metallic_specular = 0.8
 	drop_mesh.material = dm
@@ -63,6 +72,9 @@ func _ready() -> void:
 	_drop_mat = _make_mat(DROP_TEX)
 	_hole_mat = _make_mat(HOLE_TEX)
 	_hole_mat.roughness = 0.9
+	for t in SPLAT_TEX:
+		_splat_mats_green.append(_make_green_mat(t))
+	_drop_mat_green = _make_green_mat(DROP_TEX)
 
 func fx_materials() -> Array:
 	var out: Array = _splat_mats.duplicate()
@@ -70,6 +82,8 @@ func fx_materials() -> Array:
 	out.append(_hole_mat)
 	out.append((_mm.mesh as PrimitiveMesh).material)
 	out.append(LP.material(0.4))
+	out.append_array(_splat_mats_green)
+	out.append(_drop_mat_green)
 	return out
 
 ## a 1-instance copy of the droplet MultiMesh (instanced draws use their own shader variant)
@@ -82,6 +96,27 @@ func prewarm_multimesh() -> Node3D:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	return mmi
+
+static var _green_shader: Shader
+func _make_green_mat(tex: Texture2D) -> ShaderMaterial:
+	if _green_shader == null:
+		_green_shader = Shader.new()
+		_green_shader.code = """
+shader_type spatial;
+render_mode cull_disabled, depth_draw_never;
+uniform sampler2D tex : source_color, filter_linear_mipmap;
+void fragment() {
+	vec4 c = texture(tex, UV);
+	ALBEDO = vec3(c.r * 0.22, c.r * 0.95, c.g * 0.4);
+	ALPHA = c.a;
+	ROUGHNESS = 0.25;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = _green_shader
+	m.set_shader_parameter("tex", tex)
+	m.render_priority = 1
+	return m
 
 func _make_mat(tex: Texture2D) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -106,6 +141,7 @@ func spray(origin: Vector3, dir: Vector3, count: int, speed: float, spread := 0.
 		_vel.append(d * speed * randf_range(0.45, 1.15))
 		_size.append(size * randf_range(0.5, 1.5))
 		_life.append(4.0)
+		_green.append(1 if green else 0)
 
 ## Big splash in all directions (falls, punches, heavy impacts).
 func splash(origin: Vector3, intensity: float, up := Vector3.UP) -> void:
@@ -125,22 +161,27 @@ func bullet_wound(pos: Vector3, dir: Vector3, normal: Vector3, body: Node3D, exi
 		var w := Node3D.new()
 		body.add_child(w)
 		w.global_position = pos + normal * 0.005
-		_wounds.append([w, randf_range(8.0, 16.0), randf_range(0.05, 0.3), normal])
+		_wounds.append([w, randf_range(8.0, 16.0), randf_range(0.05, 0.3), normal, green])
 
 ## Bullet hole on hard surfaces (+ small dust puff via dark droplets, no blood).
 func bullet_hole(pos: Vector3, normal: Vector3, body: Node3D) -> void:
 	var s := _new_splat(_hole_mat, randf_range(0.025, 0.035))
 	_attach(s, pos, normal, body)
 
-func splat_at(pos: Vector3, normal: Vector3, body: Node3D, size: float, big := false) -> void:
-	var mat: StandardMaterial3D = _splat_mats[randi() % _splat_mats.size()] if big or size > 0.04 else _drop_mat
+func splat_at(pos: Vector3, normal: Vector3, body: Node3D, size: float, big := false, is_green := false) -> void:
+	is_green = is_green or green
+	var mat: Material
+	if is_green:
+		mat = _splat_mats_green[randi() % _splat_mats_green.size()] if big or size > 0.04 else _drop_mat_green
+	else:
+		mat = _splat_mats[randi() % _splat_mats.size()] if big or size > 0.04 else _drop_mat
 	var s := _new_splat(mat, size)
 	_attach(s, pos, normal, body)
 
 ## Pulsing arterial spurt from a stump. `node` is a Node3D attached at the stump whose -Z
 ## points out of the wound. Lasts `duration` seconds, fading out.
 func gusher(node: Node3D, duration: float, strength: float) -> void:
-	_gushers.append([node, duration, strength, 0.0, duration])
+	_gushers.append([node, duration, strength, 0.0, duration, green])
 
 func clean() -> void:
 	for g in _gushers:
@@ -155,7 +196,7 @@ func clean() -> void:
 		if is_instance_valid(w[0]):
 			w[0].queue_free()
 	_wounds.clear()
-	_pos.clear(); _vel.clear(); _size.clear(); _life.clear()
+	_pos.clear(); _vel.clear(); _size.clear(); _life.clear(); _green.clear()
 	_mm.visible_instance_count = 0
 
 func drop_count() -> int:
@@ -166,7 +207,7 @@ func splat_count() -> int:
 
 # ---------------------------------------------------------------- internals
 
-func _new_splat(mat: StandardMaterial3D, size: float) -> MeshInstance3D:
+func _new_splat(mat: Material, size: float) -> MeshInstance3D:
 	var s: MeshInstance3D
 	if _splats.size() >= MAX_SPLATS:
 		s = _splats.pop_front()
@@ -200,8 +241,8 @@ func _attach(s: MeshInstance3D, pos: Vector3, normal: Vector3, body: Node3D) -> 
 
 func _kill(i: int) -> void:
 	var last := _pos.size() - 1
-	_pos[i] = _pos[last]; _vel[i] = _vel[last]; _size[i] = _size[last]; _life[i] = _life[last]
-	_pos.resize(last); _vel.resize(last); _size.resize(last); _life.resize(last)
+	_pos[i] = _pos[last]; _vel[i] = _vel[last]; _size[i] = _size[last]; _life[i] = _life[last]; _green[i] = _green[last]
+	_pos.resize(last); _vel.resize(last); _size.resize(last); _life.resize(last); _green.resize(last)
 
 func _physics_process(delta: float) -> void:
 	_splat_sound_cd = maxf(0.0, _splat_sound_cd - delta)
@@ -226,6 +267,7 @@ func _physics_process(delta: float) -> void:
 				_vel.append(v)
 				_size.append(randf_range(0.007, 0.012))
 				_life.append(4.0)
+				_green.append(1 if w[4] else 0)
 		if w[1] <= 0.0:
 			w[0].queue_free()
 			_wounds.remove_at(wi)
@@ -261,6 +303,7 @@ func _physics_process(delta: float) -> void:
 				_vel.append(base_v + d * sp * randf_range(0.7, 1.2))
 				_size.append(randf_range(0.008, 0.015))
 				_life.append(4.0)
+				_green.append(1 if g[5] else 0)
 
 	var q := PhysicsRayQueryParameters3D.new()
 	q.collision_mask = MASK
@@ -280,7 +323,7 @@ func _physics_process(delta: float) -> void:
 				col = col  # blood sticks to hands too
 			var sz := _size[i] * randf_range(2.5, 5.0) * clampf(v.length() * 0.35, 0.6, 2.2)
 			if sz > 0.045 or randf() < 0.45:   # most tiny drops leave no separate splat
-				splat_at(hit.position, hit.normal, col, sz, sz > 0.05)
+				splat_at(hit.position, hit.normal, col, sz, sz > 0.05, _green[i] == 1)
 			if _splat_sound_cd <= 0.0 and v.length() > 3.0:
 				_splat_sound_cd = 0.12
 				var sfx := get_tree().get_first_node_in_group("sfx")
@@ -310,3 +353,4 @@ func _process(_d: float) -> void:
 		else:
 			b = Basis.from_scale(Vector3(s, s, s))
 		_mm.set_instance_transform(k, Transform3D(b, _pos[k]))
+		_mm.set_instance_color(k, GREEN_COL if _green[k] == 1 else RED_COL)

@@ -13,6 +13,8 @@ const BUTTONS := [
 	["spawn_m4_parts", "SPAWN M4 PARTS"],
 	["spawn_556", "SPAWN 5.56 ROUNDS"],
 	["spawn_knife", "SPAWN KNIFE"],
+	["spawn_len", "SPAWN LEN"],
+	["spawn_thepa", "SPAWN THEPA"],
 	["clean", "CLEAN BLOOD"],
 	["reset", "RESET SCENE"],
 ]

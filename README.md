@@ -68,6 +68,11 @@ tip-first and it sticks. Let go of it near your chest and it slides back into th
 
 A small yellow dot shows what a squeeze of the grip would grab right now.
 
+### The crew
+**Len** smokes (hand to mouth, smoke puffs), coughs now and then, has a joint behind each ear, leaves
+floating around him, and bleeds green. **Thepa** is his Roblox avatar. Both are full dummies (ragdoll,
+gore, cowering); spawn more from the wrist menu.
+
 ## How patching works
 
 - `boot/` is the only code inside the APK that never changes: it downloads

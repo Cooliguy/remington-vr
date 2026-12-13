@@ -44,7 +44,12 @@ func _run() -> void:
 	gun = get_tree().get_first_node_in_group("guns")
 	check("gun spawned", gun != null)
 	var dummies := get_tree().get_nodes_in_group("dummies")
-	check("2 dummies spawned", dummies.size() == 2)
+	check("4 dummies spawned (2 + Len + Thepa)", dummies.size() == 4)
+	var plain: Array[Node] = []
+	for dd in dummies:
+		if dd.skin == "default":
+			plain.append(dd)
+	dummies = plain
 	var rounds := 0
 	for n in main.get_children():
 		if n.has_meta("round") and n.caliber == "3006":
@@ -386,6 +391,7 @@ func _run() -> void:
 
 	await _m4_tests()
 	await _knife_tests()
+	await _crew_tests()
 
 	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
@@ -761,3 +767,31 @@ func _knife_tests() -> void:
 	await frames(5)
 	await shot("16_sheath", sh.global_position + Vector3(0.3, 0.1, -0.45), sh.global_position)
 	check("let go at the chest = knife sheathed", sh.knife == knife and knife.sheath == sh, "sheath.knife=%s" % sh.knife)
+
+# ======================================================================= Len + Thepa
+func _crew_tests() -> void:
+	var len_d: Node3D = null
+	var thepa: Node3D = null
+	for d in get_tree().get_nodes_in_group("dummies"):
+		if d.skin == "len":
+			len_d = d
+		elif d.skin == "thepa":
+			thepa = d
+	check("Len spawned with his extras", len_d != null and len_d.green_blood and len_d.find_child("LeafAura", false, false) != null)
+	check("Thepa spawned with his model", thepa != null and (thepa.bones["chest"].get_child(1) as MeshInstance3D).mesh != null)
+	if len_d == null:
+		return
+	await frames(60)
+	var c: Vector3 = len_d.bones["chest"].global_position
+	await shot("17_len", c + Vector3(0.9, 0.3, 1.2), c + Vector3(0, 0.1, 0))
+	if thepa:
+		var t: Vector3 = thepa.bones["chest"].global_position
+		await shot("18_thepa", t + Vector3(-0.8, 0.3, 1.3), t + Vector3(0, 0.1, 0))
+	var bal := get_tree().get_first_node_in_group("ballistics")
+	var from := c + Vector3(0, 0.1, 2.0)
+	bal.fire(from, (c - from).normalized())
+	await frames(5)
+	var greens := 0
+	for g in main.blood._green:
+		greens += g
+	check("Len bleeds green", greens > 5, "green drops=%d" % greens)
