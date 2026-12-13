@@ -634,7 +634,19 @@ func _process(delta: float) -> void:
 		if active:
 			_scope_cam.global_transform = _scope_cam_anchor.global_transform
 
+## Frozen bodies riding on something that moves (mounted parts, a sheathed knife): push their
+## transform and their grab spots' to the physics server, or physics keeps them where they were.
+static func sync_frozen(b: CollisionObject3D) -> void:
+	PhysicsServer3D.body_set_state(b.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, b.global_transform)
+	for c in b.get_children():
+		if c is Area3D:
+			PhysicsServer3D.area_set_transform((c as Area3D).get_rid(), (c as Area3D).global_transform)
+
 func _physics_process(delta: float) -> void:
+	if host != null and adjusting_hand == null:
+		# keep the frozen body glued to the gun (physics can otherwise leave it hanging in the air)
+		_place()
+		sync_frozen(self)
 	if host == null:
 		_try_mount()
 		if kind == "mag":

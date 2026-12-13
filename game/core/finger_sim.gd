@@ -22,6 +22,7 @@ var _sphere: SphereShape3D
 var _near_q: PhysicsShapeQueryParameters3D
 var _prev_hand_v := Vector3.ZERO
 var touching := [false, false, false, false, false]
+var _frame := 0
 
 func setup(p_hand: RigidBody3D, p_visual: Node3D, p_scale: float, exclude: Array[RID]) -> void:
 	hand = p_hand
@@ -49,8 +50,12 @@ func step(curls: Array, delta: float) -> void:
 	var hv := hand.linear_velocity
 	var hacc := ((hv - _prev_hand_v) / maxf(delta, 1e-4)).limit_length(80.0)
 	_prev_hand_v = hv
-	_near_q.transform = Transform3D(Basis(), hand.global_position)
-	var near := not space.intersect_shape(_near_q, 1).is_empty()
+	# collisions only with an empty hand, every other tick (holding = tuned hold pose, saves a lot of CPU)
+	_frame += 1
+	var near := false
+	if hand.held == null and _frame % 2 == 0:
+		_near_q.transform = Transform3D(Basis(), hand.global_position)
+		near = not space.intersect_shape(_near_q, 1).is_empty()
 	for i in 5:
 		var tgt: Array = visual.curl_angles(i, curls[i])
 		var curl_dir: Vector3 = visual.finger_pad_dir(i, 0)
@@ -98,7 +103,7 @@ func step(curls: Array, delta: float) -> void:
 func _seg_hit(space: PhysicsDirectSpaceState3D, i: int, j: int):
 	var pts: Array = visual.segment_points(i, j)
 	var pad: Vector3 = visual.finger_pad_dir(i, j) * (0.003 * scale)
-	for p in [(pts[0] + pts[1]) * 0.5 + pad, pts[1] + pad]:
+	for p in [pts[1] + pad]:
 		_q.transform = Transform3D(Basis(), p)
 		var r := space.intersect_shape(_q, 1)
 		if not r.is_empty():

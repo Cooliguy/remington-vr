@@ -4,6 +4,7 @@ extends Node3D
 ## Sheath space = knife space: a sheathed knife has the identity transform in here.
 
 const MODEL := preload("res://game/weapons/knife/knife.glb")
+const PartScript := preload("res://game/weapons/parts/part.gd")
 
 var player: Node3D
 var knife: RigidBody3D = null
@@ -27,7 +28,13 @@ func take(k: RigidBody3D) -> void:
 	knife = k
 	k.put_in_sheath(self)
 
+func _physics_process(_delta: float) -> void:
+	_follow()
+
 func _process(_delta: float) -> void:
+	_follow()
+
+func _follow() -> void:
 	if player == null:
 		return
 	var head: Vector3 = player.head_position()
@@ -44,3 +51,5 @@ func _process(_delta: float) -> void:
 	var b := Basis.looking_at(Vector3.DOWN, fwd)
 	b = Basis(fwd, deg_to_rad(-25.0)) * b
 	global_transform = Transform3D(b, pos)
+	if knife and is_instance_valid(knife):
+		PartScript.sync_frozen(knife)

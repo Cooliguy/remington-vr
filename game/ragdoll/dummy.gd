@@ -197,11 +197,15 @@ func set_part_grabbed(part: String, on: bool) -> void:
 		if _soft[p] == 0:
 			_soft.erase(p)
 
+var _subtree_cache := {}
 func _subtree(part: String) -> Array:
+	if _subtree_cache.has(part):
+		return _subtree_cache[part]
 	var out := [part]
 	for p in PARTS:
 		if p[5] == part:
 			out.append_array(_subtree(p[0]))
+	_subtree_cache[part] = out
 	return out
 
 func _physics_process(delta: float) -> void:

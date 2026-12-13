@@ -343,6 +343,12 @@ func can_grab_point(kind: String, hand: Node) -> bool:
 			return grip_hand != hand
 	return false
 
+## Per-spot rules: you can only lift the upper once the rear takedown pin is pulled.
+func can_grab_area(a: Area3D, _hand: Node) -> bool:
+	if a.get_meta("control", "") == "upper":
+		return pin_out > 0.9 or hinge > 0.05
+	return true
+
 func on_hand_grab(hand: Node, kind: String) -> void:
 	match kind:
 		"grip":

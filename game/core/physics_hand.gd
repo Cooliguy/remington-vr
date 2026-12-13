@@ -68,6 +68,7 @@ var _finger_frame := 0
 var _player_rid := RID()
 var _vel_hist: Array[Vector3] = []   # recent controller velocities (for throwing)
 var fingers = null   # FingerSim
+const GRAB_SPOT_REACH := 0.03   # palm must be within 3 cm of a grab spot (grip, bolt, parts...) to use it
 var _fing_shape: CollisionShape3D
 var _fing_curl := 0.0
 var _hint: MeshInstance3D          # grab helper: shows what a squeeze would grab
@@ -315,7 +316,7 @@ func _physics_process(delta: float) -> void:
 			idx = 0.35 + 0.35 * trig
 		elif held_kind == "round":
 			idx = hold_curl
-		var full := minf(1.0, hold_curl + 0.2) if held_kind != "round" else hold_curl
+		var full := hold_curl
 		tg = [idx, full, full, full, full * 0.9]
 	else:
 		tg = [trig, grip, grip, grip, maxf(grip, trig * 0.4) * 0.9]
@@ -654,6 +655,26 @@ func _apply_throw(b: RigidBody3D) -> void:
 
 # ---------------------------------------------------------------- grab choice + helper
 
+## Grab spots around the physical palm and the real (controller) palm, straight from the physics
+## server (an Area's overlap list misses spots on frozen things that move, like a sheathed knife).
+var _spot_q: PhysicsShapeQueryParameters3D
+func _grab_spots_near(palm: Vector3, real_palm: Vector3) -> Array:
+	if _spot_q == null:
+		_spot_q = PhysicsShapeQueryParameters3D.new()
+		var sp := SphereShape3D.new()
+		sp.radius = 0.085
+		_spot_q.shape = sp
+		_spot_q.collide_with_areas = true
+		_spot_q.collide_with_bodies = false
+		_spot_q.collision_mask = 64
+	var space := get_world_3d().direct_space_state
+	var out := {}
+	for p in [palm, real_palm]:
+		_spot_q.transform = Transform3D(Basis(), p)
+		for h in space.intersect_shape(_spot_q, 16):
+			out[h.collider] = true
+	return out.keys()
+
 ## Distance from p to the surface of a grab point's shape (0 inside).
 func _area_dist(a: Area3D, p: Vector3) -> float:
 	if a.get_child_count() == 0 or not (a.get_child(0) is CollisionShape3D):
@@ -672,15 +693,23 @@ func _area_dist(a: Area3D, p: Vector3) -> float:
 ## Best special grab point for a palm position: closest shape surface wins, centre distance breaks
 ## ties (so a small bolt knob only wins when the hand is really on it), priority is a small bonus.
 func _best_area(palm: Vector3) -> Area3D:
+	var real_palm := ctrl_xform() * pose_point(Vector3(0.0, 0.0, -0.015))
 	var best: Area3D = null
 	var best_d := INF
-	for a in grab_area.get_overlapping_areas():
+	for a in _grab_spots_near(palm, real_palm):
 		if not a.has_meta("grab_point"):
 			continue
 		var gun = a.get_meta("owner")
 		if not is_instance_valid(gun) or not gun.can_grab_point(String(a.get_meta("grab_point")), self):
 			continue
-		var d := _area_dist(a, palm) + 0.3 * a.global_position.distance_to(palm) - float(a.get_meta("priority", 0.0))
+		if gun.has_method("can_grab_area") and not gun.can_grab_area(a, self):
+			continue
+		# measure from the physical palm AND where the real hand is (the physics hand can be pushed
+		# off by the gun's collision)
+		var surf := minf(_area_dist(a, palm), _area_dist(a, real_palm))
+		if surf > GRAB_SPOT_REACH:
+			continue   # not on the grab spot -> grab whatever the hand is touching instead
+		var d: float = surf + 0.3 * a.global_position.distance_to(palm) - float(a.get_meta("priority", 0.0))
 		if d < best_d:
 			best_d = d
 			best = a
