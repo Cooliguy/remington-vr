@@ -47,6 +47,7 @@ func _ready() -> void:
 	_spawn_start_props()
 	await get_tree().physics_frame
 	player.place_hands()
+	_prewarm_shaders()
 
 	if "--selftest" in OS.get_cmdline_user_args():
 		var t = load("res://game/tests/selftest.gd").new()
@@ -130,3 +131,43 @@ func _ammo_tray(top_center: Vector3, yaw: float, size := Vector3(0.16, 0.02, 0.1
 	add_child(sb)
 	sb.global_transform = Transform3D(Basis(Vector3.UP, yaw), top_center - Vector3(0, 0.01, 0))
 	return sb
+
+## The Quest's GL driver compiles a shader the first time something is drawn with it, which froze the
+## game on the first gore / first shot. Draw every effect material once, sub-pixel sized, right in
+## front of the camera for a few frames while the game starts.
+func _prewarm_shaders() -> void:
+	var mats: Array[Material] = []
+	var seen := {}
+	var stack: Array[Node] = [self]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		stack.append_array(n.get_children())
+		if n.has_method("fx_materials"):
+			for m in n.fx_materials():
+				if m and not seen.has(m):
+					seen[m] = true
+					mats.append(m)
+		if n is GeometryInstance3D and (n as GeometryInstance3D).material_override:
+			var mo := (n as GeometryInstance3D).material_override
+			if not seen.has(mo):
+				seen[mo] = true
+				mats.append(mo)
+	var root := Node3D.new()
+	root.name = "ShaderPrewarm"
+	player.camera.add_child(root)
+	root.position = Vector3(0, 0, -0.5)
+	root.scale = Vector3.ONE * 0.0005
+	var q := QuadMesh.new()
+	for i in mats.size():
+		var mi := MeshInstance3D.new()
+		mi.mesh = q
+		mi.material_override = mats[i]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = Vector3(float(i % 8) - 4.0, float(i / 8), 0)
+		root.add_child(mi)
+	if blood and blood.has_method("prewarm_multimesh"):
+		root.add_child(blood.prewarm_multimesh())
+	for i in 4:
+		await get_tree().process_frame
+	root.queue_free()
+	print("[main] prewarmed %d materials" % mats.size())

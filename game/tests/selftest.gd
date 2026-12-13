@@ -344,6 +344,65 @@ func _run() -> void:
 	await frames(2)
 	check("clean blood", main.blood.splat_count() == 0)
 
+	# ---- finger physics: fingers stop on a solid block instead of curling through it
+	var rc2: Node3D = player.right_ctrl
+	var rh2: RigidBody3D = player.right_hand
+	rh2.release()
+	rc2.floats["grip"] = 0.0
+	rc2.floats["trigger"] = 0.0
+	var base := Vector3(3.0, 1.3, 3.0)
+	rc2.global_transform = Transform3D(Basis(), base)
+	rh2.snap_to_controller()
+	var blk := StaticBody3D.new()
+	blk.collision_layer = 1
+	var bcs := CollisionShape3D.new()
+	var bbs := BoxShape3D.new()
+	bbs.size = Vector3(0.03, 0.2, 0.2)
+	bcs.shape = bbs
+	blk.add_child(bcs)
+	main.add_child(blk)
+	# right hand: palm faces -X, fingers along -Z -> block sits where the curled fingers go
+	blk.global_position = base + Vector3(-0.03, 0.0, -0.13)
+	await frames(10)
+	rc2.floats["grip"] = 1.0
+	await frames(10)
+	var lim: float = rh2.visual.finger_limit[1]
+	check("fingers stop on a block", lim < 0.9 and rh2.held == null, "middle limit=%.2f held=%s" % [lim, rh2.held])
+	rc2.floats["grip"] = 0.0
+	await frames(5)
+	blk.queue_free()
+	await frames(5)
+	check("fingers open again", rh2.visual.finger_limit[1] >= 0.99, "limit=%.2f" % rh2.visual.finger_limit[1])
+
+	# ---- far grab: point at a crate 3 m away, squeeze, it flies into the hand
+	var crate := RigidBody3D.new()
+	crate.mass = 3.0
+	crate.collision_layer = 2
+	crate.collision_mask = 1 | 2 | 8
+	var ccs := CollisionShape3D.new()
+	var cbs := BoxShape3D.new()
+	cbs.size = Vector3(0.25, 0.25, 0.25)
+	ccs.shape = cbs
+	crate.add_child(ccs)
+	main.add_child(crate)
+	crate.global_position = Vector3(3.0, 0.13, 0.2)
+	# aim from (3, 1.3, 3) down the line to the crate
+	var aim_dir := (crate.global_position - base).normalized()
+	rc2.global_transform = Transform3D(Basis.looking_at(aim_dir, Vector3.UP), base)
+	rh2.snap_to_controller()
+	await frames(12)
+	check("far grab targets crate", rh2._far_target == crate, str(rh2._far_target))
+	rc2.floats["grip"] = 1.0
+	var got := false
+	for k in 120:
+		await frames(1)
+		if rh2.held == crate:
+			got = true
+			break
+	check("far grab pulls crate into hand", got, "dist=%.2f" % crate.global_position.distance_to(rh2.global_position))
+	rc2.floats["grip"] = 0.0
+	await frames(3)
+
 	print("\n==== SELFTEST ====")
 	for r in results:
 		print(r)

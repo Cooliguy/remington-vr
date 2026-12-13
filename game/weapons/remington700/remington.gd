@@ -271,7 +271,7 @@ func set_bolt(lift_t: float, slide_t: float) -> void:
 	if prev_slide > 0.04 and slide <= 0.0 and sfx:
 		sfx.play("bolt_fwd", global_position, -4.0)
 	if prev_lift > 0.03 and lift <= 0.0 and slide <= 0.0 and sfx:
-		sfx.play("load", global_position, -8.0, 0.7)
+		sfx.play("bolt_down", global_position, -6.0)
 	_apply_visuals()
 
 func is_locked() -> bool:

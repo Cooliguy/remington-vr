@@ -21,8 +21,12 @@ and will be called out in the release notes.
 | Left stick | walk |
 | Right stick | snap turn |
 | Grip | grab (anything: rifle grip, fore-end, bolt handle, rounds, dummies by any limb, crates) |
+| Grip, pointing at something up to 5 m away | far grab: a blue dot marks the target, squeeze and it flies into your hand |
 | Trigger | fire (while holding the pistol grip) |
 | Wrist menu | turn the back of your left hand towards your face, poke buttons with your right index finger |
+
+Fingers have physics: each finger curls until it touches something (the held object, a table edge,
+a dummy), so hands wrap around what they hold.
 
 ### Reloading the Remington 700
 1. Hold the pistol grip with one hand.
@@ -73,3 +77,7 @@ grabbing, bolt cycling, loading, firing, punching and dragging and prints PASS/F
 
 - `tools/convert_remington.py` — Remington700.blend → glTF (needs `pip install bpy`)
 - `tools/gen_assets.py` — procedural blood/floor textures and sound effects
+
+## Credits
+
+Sounds: Free Firearm Sound Library (CC0) and Oculus Audio Pack 01 (CC BY 4.0). Details in [CREDITS.md](CREDITS.md).

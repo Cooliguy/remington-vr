@@ -12,8 +12,9 @@ const MAX_ANG_VEL := 45.0         # rad/s
 const HELD_MAX_FORCE := 300.0     # N   — per hand, on the held object
 const HELD_MAX_TORQUE := 45.0     # N·m — per hand, on the held object
 const RESYNC_DIST := 0.6          # m — fade + snap back when stuck this far away
-## Hand pose relative to the controller grip: tilted forward (fingers down) and scaled up.
-const HAND_PITCH := -0.42   # rad, ~24 deg nose-down
+## Hand orientation comes from the controller's AIM pose (points where you point); position from the
+## GRIP pose. HAND_PITCH is an extra tweak on top of that.
+const HAND_PITCH := 0.0
 const HAND_SCALE := 1.25
 static func hand_pose() -> Transform3D:
 	return Transform3D(Basis(Vector3.RIGHT, HAND_PITCH), Vector3.ZERO)
@@ -30,6 +31,7 @@ const L_GRAB := 64
 const L_TIP := 128
 
 var controller: Node3D
+var aim_controller: Node3D = null   # optional XRController3D on the "aim" pose
 var side := 1.0
 var visual: Node3D
 var grab_area: Area3D
@@ -52,6 +54,19 @@ var _pending_exceptions: Array = []   # [body, time_left]
 var _fade := 1.0
 var _extra_exception: PhysicsBody3D = null
 var _trig_down := false
+# far grab ("force pull")
+const FAR_RANGE := 5.0
+const FAR_RADIUS := 0.09
+var _far_target: RigidBody3D = null
+var _far_point := Vector3.ZERO
+var _far_scan := 0
+var _far_marker: MeshInstance3D
+var _pulling: RigidBody3D = null
+var _pull_time := 0.0
+var _finger_frame := 0
+var _player_rid := RID()
+var _near_q: PhysicsShapeQueryParameters3D = null
+const FINGER_STEPS := 5
 
 signal grabbed(body: RigidBody3D, kind: String)
 signal released(body: RigidBody3D, kind: String)
@@ -121,15 +136,41 @@ func setup(ctrl: Node3D, p_side: float, player_body: PhysicsBody3D) -> void:
 
 	if player_body:
 		add_collision_exception_with(player_body)
+		_player_rid = player_body.get_rid()
+
+	_far_marker = MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.018
+	sm.height = 0.036
+	sm.radial_segments = 8
+	sm.rings = 4
+	_far_marker.mesh = sm
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.albedo_color = Color(0.55, 0.85, 1.0)
+	_far_marker.material_override = mm
+	_far_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_far_marker.top_level = true
+	_far_marker.visible = false
+	add_child(_far_marker)
+
+## Grip position + aim rotation (+ HAND_PITCH).
+func ctrl_xform() -> Transform3D:
+	var t: Transform3D = controller.global_transform
+	if aim_controller and aim_controller.has_method("get_is_active") and aim_controller.get_is_active():
+		t.basis = aim_controller.global_transform.basis
+	if HAND_PITCH != 0.0:
+		t.basis = t.basis * Basis(Vector3.RIGHT, HAND_PITCH)
+	return t
 
 func snap_to_controller() -> void:
-	global_transform = controller.global_transform
+	global_transform = ctrl_xform()
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	_has_last = false
 
 func _target_transform() -> Transform3D:
-	var t: Transform3D = controller.global_transform
+	var t: Transform3D = ctrl_xform()
 	if held_kind == "bolt" and is_instance_valid(held):
 		t.origin = held.bolt_knob_global()
 	elif held_kind == "attachment" and is_instance_valid(held):
@@ -219,21 +260,31 @@ func _physics_process(delta: float) -> void:
 	if not _grip_down and grip > 0.55:
 		_grip_down = true
 		try_grab()
+		if held == null and is_instance_valid(_far_target):
+			_start_pull(_far_target)
 	elif _grip_down and grip < 0.35:
 		_grip_down = false
+		_pulling = null
 		release()
+	_update_far_grab(delta)
 
 	if held and not is_instance_valid(held):
 		_clear_held()
 
-	# finger pose: stop at the held object's surface
+	# finger pose: each finger curls towards its target and stops where it touches something
+	var tg: Array
 	if held:
-		var idx := hold_curl
+		var idx := 1.0
 		if held_kind == "grip":
 			idx = 0.35 + 0.35 * trig
-		visual.set_curl(idx, hold_curl, hold_curl * 0.9)
+		elif held_kind == "round":
+			idx = hold_curl
+		var full := minf(1.0, hold_curl + 0.2) if held_kind != "round" else hold_curl
+		tg = [idx, full, full, full, full * 0.9]
 	else:
-		visual.set_curl(trig, grip, maxf(grip, trig * 0.4) * 0.9)
+		tg = [trig, grip, grip, grip, maxf(grip, trig * 0.4) * 0.9]
+	_update_finger_limits(tg)
+	visual.set_curl(tg[0], tg[1], tg[4])
 
 	if held and held_kind in ["body", "grip", "fore"]:
 		_drive_held(delta)
@@ -242,7 +293,7 @@ func _physics_process(delta: float) -> void:
 	if held_kind == "body" and is_instance_valid(held) and held.has_meta("ragdoll_part"):
 		var d = held.dummy if "dummy" in held else null
 		if is_instance_valid(d):
-			var pull := (controller.global_transform.origin - global_position).length()
+			var pull := (ctrl_xform().origin - global_position).length()
 			d.strain(held, pull, delta)
 	# trigger while holding an attachment = change its mode (zoom / laser / bipod)
 	var trig_edge := not _trig_down and trig > 0.75
@@ -253,12 +304,12 @@ func _physics_process(delta: float) -> void:
 	if trig_edge and is_instance_valid(held) and held.has_meta("attachment") and held_kind != "grip":
 		held.cycle_mode()
 	if held_kind == "attachment" and is_instance_valid(held):
-		if held.drive_adjust(controller.global_transform.origin):
+		if held.drive_adjust(ctrl_xform().origin):
 			_pull_off_attachment()
 	if held_kind == "grip" and is_instance_valid(held):
 		held.set_trigger(trig)
 	elif held_kind == "bolt" and is_instance_valid(held):
-		held.drive_bolt(controller.global_transform.origin)
+		held.drive_bolt(ctrl_xform().origin)
 
 	for i in range(_pending_exceptions.size() - 1, -1, -1):
 		_pending_exceptions[i][1] -= delta
@@ -422,3 +473,165 @@ func _clear_held() -> void:
 
 func palm_speed() -> float:
 	return linear_velocity.length()
+
+# ---------------------------------------------------------------- finger physics
+
+## For every finger with a curl target, find how far it can curl before a bone segment would go into
+## something (world, props, ragdolls, the held object). Fingers wrap around whatever you hold.
+func _update_finger_limits(targets: Array) -> void:
+	var space := get_world_3d().direct_space_state
+	var ex: Array[RID] = [get_rid()]
+	if _player_rid.is_valid():
+		ex.append(_player_rid)
+	# cheap early-out: nothing solid near the hand -> fingers move freely
+	var any := false
+	for t in targets:
+		if t > 0.04:
+			any = true
+	if any:
+		if _near_q == null:
+			_near_q = PhysicsShapeQueryParameters3D.new()
+			var sp := SphereShape3D.new()
+			sp.radius = 0.16
+			_near_q.shape = sp
+			_near_q.collision_mask = L_WORLD | L_PROPS | L_RAGDOLL
+		_near_q.exclude = ex
+		_near_q.transform = Transform3D(Basis(), global_position)
+		any = not space.intersect_shape(_near_q, 1).is_empty()
+	if not any:
+		for i in 5:
+			visual.finger_limit[i] = 1.0
+		return
+	var q := PhysicsRayQueryParameters3D.new()
+	q.collision_mask = L_WORLD | L_PROPS | L_RAGDOLL
+	q.exclude = ex
+	for i in 5:
+		var t: float = targets[i]
+		var lim := 1.0
+		if t > 0.04:
+			# sweep the finger closed in steps; stop at the first pose that touches something
+			var prev := 0.0
+			for k in range(1, FINGER_STEPS + 1):
+				var c := t * float(k) / FINGER_STEPS
+				visual.set_finger(i, c)
+				if _finger_blocked(space, q, i):
+					var lo := prev
+					var hi := c
+					for it in 2:
+						var mid := (lo + hi) * 0.5
+						visual.set_finger(i, mid)
+						if _finger_blocked(space, q, i):
+							hi = mid
+						else:
+							lo = mid
+					lim = lo
+					break
+				prev = c
+		var old: float = visual.finger_limit[i]
+		visual.finger_limit[i] = lim if lim <= old else lerpf(old, lim, 0.5)
+		if visual.finger_limit[i] > 0.99:
+			visual.finger_limit[i] = 1.0
+
+func _finger_blocked(space: PhysicsDirectSpaceState3D, q: PhysicsRayQueryParameters3D, i: int) -> bool:
+	var chain: PackedVector3Array = visual.finger_chain(i)
+	var pad := 0.007 * HAND_SCALE
+	for k in chain.size() - 1:
+		var off: Vector3 = visual.finger_pad_dir(i, k) * pad
+		q.from = chain[k] + off
+		q.to = chain[k + 1] + off
+		if not space.intersect_ray(q).is_empty():
+			return true
+	return false
+
+# ---------------------------------------------------------------- far grab
+
+## Point an open hand at something (up to 5 m): a blue dot marks it. Squeeze grip and it flies into
+## your hand; you grab it on arrival (guns land in your hand by their grip).
+func _update_far_grab(delta: float) -> void:
+	if held:
+		_pulling = null
+		_set_far_target(null)
+		return
+	if _pulling:
+		_pull_time -= delta
+		if not is_instance_valid(_pulling) or _pulling.freeze or _pull_time <= 0.0:
+			_pulling = null
+			return
+		var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.015))
+		var to := palm - _pulling.global_position
+		var dist := to.length()
+		if dist < 0.4:
+			try_grab()
+			if held:
+				_pulling = null
+				return
+		var speed := clampf(dist * 5.0, 2.0, 9.0)
+		var desired := to / maxf(dist, 0.001) * speed + Vector3(0, 0.5, 0) * minf(dist, 1.0)
+		var k := 0.35 if _pulling.mass < 15.0 else 0.12
+		_pulling.linear_velocity = _pulling.linear_velocity.lerp(desired, k)
+		_pulling.angular_velocity *= 0.85
+		return
+	if _grip_down:
+		_set_far_target(null)
+		return
+	_far_scan += 1
+	if _far_scan % 3 != 0:
+		return
+	_set_far_target(_scan_far())
+
+func _scan_far() -> RigidBody3D:
+	# anything already in reach is grabbed normally
+	for b in grab_area.get_overlapping_bodies():
+		if b is RigidBody3D and not b.has_meta("is_hand"):
+			return null
+	var space := get_world_3d().direct_space_state
+	var fwd := -global_transform.basis.z.normalized()
+	var from := global_transform * pose_point(Vector3(0.0, 0.0, -0.1))
+	var sp := SphereShape3D.new()
+	sp.radius = FAR_RADIUS
+	var qp := PhysicsShapeQueryParameters3D.new()
+	qp.shape = sp
+	qp.transform = Transform3D(Basis(), from)
+	qp.motion = fwd * FAR_RANGE
+	qp.collision_mask = L_WORLD | L_PROPS | L_RAGDOLL
+	qp.exclude = [get_rid()] if not _player_rid.is_valid() else [get_rid(), _player_rid]
+	var res := space.cast_motion(qp)
+	if res.size() < 2 or res[1] >= 1.0:
+		return null
+	qp.transform = Transform3D(Basis(), from + fwd * FAR_RANGE * res[1])
+	qp.motion = Vector3.ZERO
+	var best: RigidBody3D = null
+	var best_d := INF
+	for hit in space.intersect_shape(qp, 6):
+		var c = hit.collider
+		if not (c is RigidBody3D) or c.has_meta("is_hand") or c.freeze or c.has_meta("no_grab"):
+			continue
+		if other_hand and other_hand.held == c:
+			continue
+		if (c as RigidBody3D).mass > 60.0:
+			continue
+		var d: float = (c as Node3D).global_position.distance_to(qp.transform.origin)
+		if d < best_d:
+			best_d = d
+			best = c
+	if best:
+		_far_point = qp.transform.origin
+	return best
+
+func _set_far_target(b: RigidBody3D) -> void:
+	_far_target = b
+	if b:
+		_far_marker.visible = true
+		_far_marker.global_position = b.global_position
+	else:
+		_far_marker.visible = false
+
+func _start_pull(b: RigidBody3D) -> void:
+	_pulling = b
+	_pull_time = 1.6
+	_set_far_target(null)
+	var sfx := get_tree().get_first_node_in_group("sfx")
+	if sfx:
+		sfx.play("whoosh", b.global_position, -4.0)
+	# a gentle hop first so things lying flat lift off the floor
+	b.linear_velocity += Vector3(0, 2.2, 0)

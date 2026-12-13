@@ -22,6 +22,8 @@ const CURL_MAX := 1.25                               # the artifact's gripping c
 
 var side := 1.0   # +1 right, -1 left
 var index_tip: Node3D
+var _tips: Array[Node3D] = []
+var finger_limit := [1.0, 1.0, 1.0, 1.0, 1.0]
 var _model: Node3D
 var _fingers: Array = []     # Array[Array[Node3D]] pivots per finger
 var _thumb: Array[Node3D] = []
@@ -67,6 +69,7 @@ func _build() -> void:
 		if i == 0:
 			index_tip = p
 		_fingers.append(segs)
+		_tips.append(p)
 
 	# thumb sits on the index side and angles in across the palm
 	var t := Node3D.new()
@@ -82,6 +85,7 @@ func _build() -> void:
 		n.position = Vector3(0, 0, -ln)
 		t.add_child(n)
 		t = n
+	_tips.append(t)
 
 ## Box with per-face colours (+X/-X side, +Y top, -Y underside, +Z front-lit, -Z side).
 func _part(parent: Node3D, size: Vector3, pos: Vector3, tint := Color(0, 0, 0, 0)) -> void:
@@ -119,16 +123,38 @@ func _part(parent: Node3D, size: Vector3, pos: Vector3, tint := Color(0, 0, 0, 0
 	parent.add_child(mi)
 
 ## index / grip / thumb in 0..1 (0 = open hand, 1 = the artifact's full grip curl 1.25).
-## Middle, ring and pinky follow grip.
+## Middle, ring and pinky follow grip. Each finger stops at finger_limit[i] (set by the physics hand
+## when that finger would go into something).
 func set_curl(index: float, grip: float, thumb: float) -> void:
-	for i in 4:
-		var c: float = (index if i == 0 else grip) * CURL_MAX
-		var segs: Array = _fingers[i]
-		for j in segs.size():
-			(segs[j] as Node3D).rotation = Vector3(-c * (0.9 + j * 0.25) * (1.0 + i * 0.06), 0, 0)
-	var tc := thumb * CURL_MAX
-	for j in _thumb.size():
-		if j == 0:
-			_thumb[j].basis = _thumb_base_basis
-		else:
-			_thumb[j].rotation = Vector3(-tc * 0.5, 0, 0)
+	var tg := [index, grip, grip, grip, thumb]
+	for i in 5:
+		set_finger(i, minf(tg[i], finger_limit[i]))
+
+## Curl one finger (0 index .. 3 pinky, 4 thumb) to c in 0..1.
+func set_finger(i: int, c: float) -> void:
+	if i == 4:
+		var tc := c * CURL_MAX
+		for j in _thumb.size():
+			if j == 0:
+				_thumb[j].basis = _thumb_base_basis
+			else:
+				_thumb[j].rotation = Vector3(-tc * 0.5, 0, 0)
+		return
+	var cc := c * CURL_MAX
+	var segs: Array = _fingers[i]
+	for j in segs.size():
+		(segs[j] as Node3D).rotation = Vector3(-cc * (0.9 + j * 0.25) * (1.0 + i * 0.06), 0, 0)
+
+## Knuckle -> joints -> tip, global positions, for finger i in its current pose.
+func finger_chain(i: int) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var nodes: Array = _thumb if i == 4 else _fingers[i]
+	for n in nodes:
+		out.append((n as Node3D).global_position)
+	out.append((_tips[i] as Node3D).global_position)
+	return out
+
+## Direction from a finger's bones towards the palm side (where it touches things).
+func finger_pad_dir(i: int, seg: int) -> Vector3:
+	var nodes: Array = _thumb if i == 4 else _fingers[i]
+	return -(nodes[seg] as Node3D).global_transform.basis.y.normalized()

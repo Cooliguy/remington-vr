@@ -42,4 +42,5 @@ anti_aliasing/quality/msaa_3d=2
 openxr/enabled=true
 openxr/foveation_level=3
 openxr/foveation_dynamic=true
+openxr/render_target_size_multiplier=0.9
 shaders/enabled=true

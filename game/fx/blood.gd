@@ -3,6 +3,7 @@ extends Node3D
 ## every droplet that lands leaves a splat that sticks to what it hit (moves with ragdolls);
 ## wounds keep dripping for a while. clean() wipes everything.
 
+const LP := preload("res://game/core/lowpoly.gd")
 const SPLAT_TEX := [
 	preload("res://game/textures/blood_splat_0.png"),
 	preload("res://game/textures/blood_splat_1.png"),
@@ -12,8 +13,8 @@ const SPLAT_TEX := [
 const DROP_TEX := preload("res://game/textures/blood_drop.png")
 const HOLE_TEX := preload("res://game/textures/bullet_hole.png")
 
-const MAX_DROPS := 900
-const MAX_SPLATS := 500
+const MAX_DROPS := 320      # Quest 1 budget: each live drop = 1 raycast per physics tick
+const MAX_SPLATS := 180     # each splat is its own transparent draw call
 const GRAVITY := Vector3(0, -9.81, 0)
 const MASK := 1 | 2 | 4
 
@@ -63,6 +64,25 @@ func _ready() -> void:
 	_hole_mat = _make_mat(HOLE_TEX)
 	_hole_mat.roughness = 0.9
 
+func fx_materials() -> Array:
+	var out: Array = _splat_mats.duplicate()
+	out.append(_drop_mat)
+	out.append(_hole_mat)
+	out.append((_mm.mesh as PrimitiveMesh).material)
+	out.append(LP.material(0.4))
+	return out
+
+## a 1-instance copy of the droplet MultiMesh (instanced draws use their own shader variant)
+func prewarm_multimesh() -> Node3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _mm.mesh
+	mm.instance_count = 1
+	mm.set_instance_transform(0, Transform3D())
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	return mmi
+
 func _make_mat(tex: Texture2D) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = tex
@@ -76,6 +96,8 @@ func _make_mat(tex: Texture2D) -> StandardMaterial3D:
 
 ## Spray of droplets. dir = main direction (normalised), spread 0..1.
 func spray(origin: Vector3, dir: Vector3, count: int, speed: float, spread := 0.35, size := 0.012) -> void:
+	count = maxi(1, int(count * 0.5))   # half the drops, a bit bigger each
+	size *= 1.25
 	for i in count:
 		if _pos.size() >= MAX_DROPS:
 			_kill(0)
@@ -257,7 +279,8 @@ func _physics_process(delta: float) -> void:
 			if col and col.has_meta("is_hand"):
 				col = col  # blood sticks to hands too
 			var sz := _size[i] * randf_range(2.5, 5.0) * clampf(v.length() * 0.35, 0.6, 2.2)
-			splat_at(hit.position, hit.normal, col, sz, sz > 0.05)
+			if sz > 0.045 or randf() < 0.45:   # most tiny drops leave no separate splat
+				splat_at(hit.position, hit.normal, col, sz, sz > 0.05)
 			if _splat_sound_cd <= 0.0 and v.length() > 3.0:
 				_splat_sound_cd = 0.12
 				var sfx := get_tree().get_first_node_in_group("sfx")

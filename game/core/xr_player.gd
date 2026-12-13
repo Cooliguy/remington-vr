@@ -18,6 +18,8 @@ var left_hand: RigidBody3D
 var right_hand: RigidBody3D
 var wrist_menu: Node3D
 var _snap_ready := true
+var _left_aim: XRController3D = null
+var _right_aim: XRController3D = null
 var _fall_v := 0.0
 
 func setup(world: Node3D, p_xr_active: bool) -> void:
@@ -45,6 +47,16 @@ func setup(world: Node3D, p_xr_active: bool) -> void:
 		r.pose = &"grip"
 		left_ctrl = l
 		right_ctrl = r
+		# aim poses: hands take their rotation from these (the grip pose's axis follows the
+		# controller handle, which points steeply up on Touch controllers)
+		_left_aim = XRController3D.new()
+		_left_aim.tracker = &"left_hand"
+		_left_aim.pose = &"aim"
+		_left_aim.name = "LeftAim"
+		_right_aim = XRController3D.new()
+		_right_aim.tracker = &"right_hand"
+		_right_aim.pose = &"aim"
+		_right_aim.name = "RightAim"
 	else:
 		camera = Camera3D.new()
 		camera.position = Vector3(0, 1.65, 0)
@@ -60,11 +72,16 @@ func setup(world: Node3D, p_xr_active: bool) -> void:
 	right_ctrl.name = "RightController"
 	origin.add_child(left_ctrl)
 	origin.add_child(right_ctrl)
+	if _left_aim:
+		origin.add_child(_left_aim)
+		origin.add_child(_right_aim)
 
 	left_hand = PhysicsHand.new()
 	left_hand.setup(left_ctrl, -1.0, self)
 	right_hand = PhysicsHand.new()
 	right_hand.setup(right_ctrl, 1.0, self)
+	left_hand.aim_controller = _left_aim
+	right_hand.aim_controller = _right_aim
 	left_hand.other_hand = right_hand
 	right_hand.other_hand = left_hand
 	world.add_child(left_hand)

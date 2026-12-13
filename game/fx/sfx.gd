@@ -1,43 +1,86 @@
 extends Node3D
-## Pooled one-shot 3D sounds. Use: get_tree().get_first_node_in_group("sfx").play("shot", pos)
+## Pooled one-shot 3D sounds with random takes. Use:
+## get_tree().get_first_node_in_group("sfx").play("shot", pos)
+## Recordings: Free Firearm Sound Library (CC0) + Oculus Audio Pack 01 (CC BY 4.0), see CREDITS.md.
 
-const SOUNDS := {
-	"shot": preload("res://game/audio/shot.wav"),
-	"dry": preload("res://game/audio/dry.wav"),
-	"bolt_up": preload("res://game/audio/bolt_up.wav"),
-	"bolt_back": preload("res://game/audio/bolt_back.wav"),
-	"bolt_fwd": preload("res://game/audio/bolt_fwd.wav"),
-	"load": preload("res://game/audio/load.wav"),
-	"case": preload("res://game/audio/case.wav"),
-	"hit_flesh": preload("res://game/audio/hit_flesh.wav"),
-	"splat": preload("res://game/audio/splat.wav"),
-	"punch": preload("res://game/audio/punch.wav"),
+const DIR := "res://game/audio/sfx/"
+## id -> file prefixes in game/audio/sfx (every <prefix>_N.ogg is a take)
+const BANKS := {
+	"shot": ["shot", "shotb"],
+	"shot_suppressed": ["shot_suppressed", "shot_suppressedb"],
+	"bolt_up": ["bolt_up"], "bolt_back": ["bolt_back"], "bolt_fwd": ["bolt_fwd"], "bolt_down": ["bolt_down"],
+	"load": ["load"], "dry": ["dry"], "case": ["case"],
+	"punch": ["punch"], "punch_hard": ["punchhard"], "squish": ["squish"], "crunch": ["crunch"],
+	"metal": ["metal"], "whoosh": ["whoosh"], "gear": ["gear"],
+	"wood": ["wood"], "plastic": ["plastic"], "metal_drop": ["metaldrop"],
+	"m4_shot": ["m4_shot", "m4_shotb"], "m4_mag_in": ["m4_mag_in"], "m4_mag_out": ["m4_mag_out"],
+	"m4_rack": ["m4_rack"], "m4_ch_return": ["m4_ch_return"], "m4_dry": ["m4_dry"],
+	"m4_safety": ["m4_safety", "m4_safety_off"],
+}
+## old synthesized sounds still used where no recording fits
+const LEGACY := {
 	"impact": preload("res://game/audio/impact.wav"),
-	"shot_suppressed": preload("res://game/audio/shot_suppressed.wav"),
-	"crunch": preload("res://game/audio/crunch.wav"),
 	"gush": preload("res://game/audio/gush.wav"),
+}
+## layered sounds: id -> [[bank, volume offset dB], ...]
+const COMBOS := {
+	"hit_flesh": [["punch_hard", -2.0], ["squish", -4.0]],
+	"splat": [["squish", -6.0]],
+	"gush": [["squish", 0.0], ["gush_legacy", -4.0]],
 }
 const POOL := 24
 
 var _players: Array[AudioStreamPlayer3D] = []
 var _next := 0
+var _streams := {}   # id -> Array[AudioStream]
 
 func _ready() -> void:
 	add_to_group("sfx")
+	for id in BANKS:
+		var arr: Array = []
+		for prefix in BANKS[id]:
+			for i in 8:
+				var p: String = DIR + prefix + "_" + str(i) + ".ogg"
+				if ResourceLoader.exists(p):
+					arr.append(load(p))
+		_streams[id] = arr
+	_streams["impact"] = [LEGACY["impact"]]
+	_streams["gush_legacy"] = [LEGACY["gush"]]
 	for i in POOL:
 		var p := AudioStreamPlayer3D.new()
 		p.unit_size = 4.0
 		p.max_distance = 80.0
+		p.attenuation_filter_cutoff_hz = 12000.0
 		add_child(p)
 		_players.append(p)
+	# warehouse room tone, quiet and looped
+	var amb := AudioStreamPlayer.new()
+	var s: AudioStreamOggVorbis = load(DIR + "ambience.ogg")
+	if s:
+		s.loop = true
+		amb.stream = s
+		amb.volume_db = -26.0
+		add_child(amb)
+		amb.play()
+
+func has_sound(id: String) -> bool:
+	return COMBOS.has(id) or (_streams.has(id) and not _streams[id].is_empty())
 
 func play(id: String, pos: Vector3, volume_db := 0.0, pitch := 1.0) -> void:
-	if not SOUNDS.has(id):
+	if COMBOS.has(id):
+		for layer in COMBOS[id]:
+			_play_one(String(layer[0]), pos, volume_db + float(layer[1]), pitch)
+		return
+	_play_one(id, pos, volume_db, pitch)
+
+func _play_one(id: String, pos: Vector3, volume_db: float, pitch: float) -> void:
+	var arr: Array = _streams.get(id, [])
+	if arr.is_empty():
 		return
 	var p := _players[_next]
 	_next = (_next + 1) % POOL
-	p.stream = SOUNDS[id]
+	p.stream = arr[randi() % arr.size()]
 	p.global_position = pos
 	p.volume_db = volume_db
-	p.pitch_scale = pitch * randf_range(0.94, 1.06)
+	p.pitch_scale = pitch * randf_range(0.95, 1.05)
 	p.play()
