@@ -13,6 +13,9 @@ const SOUNDS := {
 	"splat": preload("res://game/audio/splat.wav"),
 	"punch": preload("res://game/audio/punch.wav"),
 	"impact": preload("res://game/audio/impact.wav"),
+	"shot_suppressed": preload("res://game/audio/shot_suppressed.wav"),
+	"crunch": preload("res://game/audio/crunch.wav"),
+	"gush": preload("res://game/audio/gush.wav"),
 }
 const POOL := 24
 

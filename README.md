@@ -31,6 +31,18 @@ and will be called out in the release notes.
 4. Grab the bolt again: push it forward (feeds a round), push the handle down (locks).
 5. Pull the trigger. Repeat from 2.
 
+### Attachments (scope, suppressor, bipod, laser)
+- **Apply:** hold one near its spot on the rifle (scope → top rail, suppressor → muzzle,
+  bipod → under the fore-end, laser → right side of the fore-end), lined up with the barrel. It snaps on.
+- **Adjust:** grab it while it's on the rifle and slide it along its rail. Press the trigger while
+  holding it to change mode: scope zoom 3x/6x/12x, laser on/off, bipod legs down/up.
+- **Remove:** while holding it, pull it ~11 cm away from the rifle.
+- Wrist menu → SPAWN ATTACHMENTS gives you a fresh set.
+
+### Gore
+Rifle hits cut off arms, legs and heads at the joints; yank a limb hard to rip it off. Stumps show
+flesh and bone and spurt blood in pulses; headshots throw out chunks. CLEAN BLOOD removes blood and chunks.
+
 ## How patching works
 
 - `boot/` is the only code inside the APK that never changes: it downloads

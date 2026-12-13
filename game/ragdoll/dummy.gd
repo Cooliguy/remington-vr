@@ -32,6 +32,13 @@ const PARTS := [
 	["shin_r", "cap", Vector2(0.058, 0.40), Vector3(0.10, 0.28, 0), 4.0, "thigh_r", "hinge", Vector3(0.10, 0.48, 0), [-140, 0]],
 	["foot_r", "box", Vector3(0.10, 0.08, 0.24), Vector3(0.10, 0.04, 0.04), 1.2, "shin_r", "cone", Vector3(0.10, 0.08, 0), [25, 10]],
 ]
+const FLESH := Color(0.55, 0.05, 0.06)
+const FLESH_DARK := Color(0.32, 0.02, 0.03)
+const BONE := Color(0.93, 0.9, 0.82)
+# parts that can be cut off (the joint between the part and its parent is cut)
+const SEVERABLE := ["head", "neck", "upper_arm_l", "lower_arm_l", "hand_l", "upper_arm_r", "lower_arm_r", "hand_r",
+	"thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r"]
+const RIP_TIME := 0.2
 const DAMAGE := {"head": 130.0, "neck": 90.0, "chest": 70.0, "belly": 55.0, "pelvis": 50.0}
 const LIMB_DAMAGE := 22.0
 
@@ -45,6 +52,9 @@ var _anchor := Vector3.ZERO
 var _ground_y := 0.0
 var _recover := 1.0
 var _blood_cd := 0.0
+var _joints := {}          # child part -> {joint, parent, child, at_p (parent-local), at_c (child-local)}
+var severed := {}          # part -> true once cut off from the body
+var _rip_timer := {}       # part -> seconds of hard pulling
 
 signal died
 
@@ -137,6 +147,13 @@ func _make_joint(a: RigidBody3D, b: RigidBody3D, kind: String, at: Vector3, para
 		j.global_transform = Transform3D(base_b * Basis(Vector3.BACK, PI * 0.5), at)
 	j.node_a = j.get_path_to(a)
 	j.node_b = j.get_path_to(b)
+	_joints[b.part] = {"joint": j, "parent": a, "child": b, "at_p": a.to_local(at), "at_c": b.to_local(at)}
+
+func _legs_intact() -> bool:
+	for n in ["thigh_l", "thigh_r", "shin_l", "shin_r", "foot_l", "foot_r"]:
+		if severed.has(n):
+			return false
+	return true
 
 func is_standing() -> bool:
 	return not dead and stun <= 0.0 and grabbed_count == 0
@@ -147,6 +164,8 @@ func _physics_process(delta: float) -> void:
 		return
 	if grabbed_count > 0:
 		stun = maxf(stun, 0.8)
+	if not _legs_intact():
+		stun = maxf(stun, 0.5)
 	if stun > 0.0:
 		stun -= delta
 		_recover = 0.0
@@ -167,7 +186,8 @@ func _physics_process(delta: float) -> void:
 	_upright(bones["belly"], total_mass * 1.5 * _recover, delta)
 	_upright(bones["head"], 25.0 * _recover, delta)
 	for n in ["thigh_l", "thigh_r", "shin_l", "shin_r"]:
-		_upright(bones[n], 60.0 * _recover, delta)
+		if not severed.has(n):
+			_upright(bones[n], 60.0 * _recover, delta)
 
 ## Spring torque that turns a body's +Y towards world up, with inertia-scaled damping (stable).
 func _upright(b: RigidBody3D, k: float, delta: float) -> void:
@@ -193,6 +213,10 @@ func bullet_hit(bone: RigidBody3D, pos: Vector3, dir: Vector3, normal: Vector3, 
 	bone.apply_impulse(dir * 22.0 * energy, pos - bone.global_position)
 	var dmg: float = DAMAGE.get(bone.part, LIMB_DAMAGE) * energy
 	_damage(dmg, 2.5)
+	if energy > 0.55 and bone.part in SEVERABLE and not severed.has(bone.part):
+		sever(bone.part, dir * 6.0 * energy)
+		if bone.part == "head":
+			_gibs(pos, dir, 7)
 	var blood := get_tree().get_first_node_in_group("blood")
 	if blood:
 		blood.bullet_wound(pos, dir, normal, bone, false)
@@ -234,3 +258,120 @@ func impact(bone: RigidBody3D, rel_speed: float) -> void:
 		var sfx := get_tree().get_first_node_in_group("sfx")
 		if sfx:
 			sfx.play("hit_flesh", bone.global_position, -10.0 + minf(rel_speed, 10.0))
+
+
+# ------------------------------------------------------------------ dismemberment
+
+## Cut `part` (and everything hanging off it) from the body at its joint with its parent.
+func sever(part: String, push := Vector3.ZERO) -> void:
+	if severed.has(part) or not _joints.has(part):
+		return
+	var info: Dictionary = _joints[part]
+	var parent: RigidBody3D = info.parent
+	var child: RigidBody3D = info.child
+	if is_instance_valid(info.joint):
+		info.joint.queue_free()
+	_mark_severed(part)
+	# both stumps: flesh cap + bone, and a pulsing gusher on each
+	var r := _part_radius(part)
+	var out_p: Vector3 = (info.at_p as Vector3).normalized() if (info.at_p as Vector3).length() > 0.001 else Vector3.UP
+	var out_c: Vector3 = (info.at_c as Vector3).normalized() if (info.at_c as Vector3).length() > 0.001 else Vector3.DOWN
+	_stump(parent, info.at_p, out_p, r, true)
+	_stump(child, info.at_c, out_c, r, false)
+	if push != Vector3.ZERO:
+		child.apply_central_impulse(push)
+	var blood := get_tree().get_first_node_in_group("blood")
+	if blood:
+		blood.gusher(_gush_node(parent, info.at_p, out_p), 7.0 if part in ["neck", "head", "thigh_l", "thigh_r", "upper_arm_l", "upper_arm_r"] else 4.5, 1.6)
+		blood.gusher(_gush_node(child, info.at_c, out_c), 3.0, 0.9)
+		blood.splash(parent.to_global(info.at_p), 3.0, parent.global_transform.basis * out_p)
+	var sfx := get_tree().get_first_node_in_group("sfx")
+	if sfx:
+		sfx.play("crunch", child.global_position, 0.0)
+		sfx.play("gush", child.global_position, -6.0)
+	if part in ["neck", "head"]:
+		_damage(1000.0, 99.0)
+	else:
+		_damage(35.0, 2.0)
+
+func _mark_severed(part: String) -> void:
+	severed[part] = true
+	for p in PARTS:
+		if p[5] == part:
+			_mark_severed(p[0])
+
+## Pulling a limb hard (hand far from where the controller is, while holding it) rips it off.
+func strain(bone: RigidBody3D, pull: float, delta: float) -> void:
+	var part: String = bone.part
+	# pulling a hand/foot rips the whole lower limb segment off at its joint
+	if not (part in SEVERABLE) or severed.has(part):
+		_rip_timer.erase(part)
+		return
+	if pull > 0.28:
+		_rip_timer[part] = _rip_timer.get(part, 0.0) + delta
+		if _rip_timer[part] > RIP_TIME:
+			_rip_timer.erase(part)
+			sever(part)
+	else:
+		_rip_timer.erase(part)
+
+func _part_radius(part: String) -> float:
+	for p in PARTS:
+		if p[0] == part:
+			if p[1] == "cap":
+				return p[2].x
+			return minf(p[2].x, p[2].z) * 0.5
+	return 0.05
+
+func _stump(body: RigidBody3D, at: Vector3, out: Vector3, r: float, with_bone: bool) -> void:
+	var st := LP.begin()
+	# -Z of the prism frame points out of the wound
+	var up := Vector3.UP if absf(out.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+	var b := Basis.looking_at(out, up)
+	LP.prism(st, Transform3D(b, at - out * 0.006), 7, 0.012, Vector2(r * 1.02, r * 1.02), Vector2(r * 0.9, r * 0.9), FLESH, randf())
+	LP.prism(st, Transform3D(b, at + out * 0.004), 7, 0.006, Vector2(r * 0.7, r * 0.7), Vector2(r * 0.45, r * 0.45), FLESH_DARK, randf())
+	if with_bone or randf() < 0.5:
+		var bl := randf_range(0.02, 0.045)
+		LP.prism(st, Transform3D(b, at), 6, bl, Vector2(r * 0.28, r * 0.28), Vector2(r * 0.22, r * 0.2), BONE, randf())
+	var mi := MeshInstance3D.new()
+	mi.mesh = LP.finish(st, LP.material(0.35))
+	body.add_child(mi)
+
+func _gush_node(body: RigidBody3D, at: Vector3, out: Vector3) -> Node3D:
+	var n := Node3D.new()
+	body.add_child(n)
+	var up := Vector3.UP if absf(out.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+	n.transform = Transform3D(Basis.looking_at(out, up), at + out * 0.01)
+	return n
+
+## Little flesh chunks that fly out (headshots).
+func _gibs(pos: Vector3, dir: Vector3, count: int) -> void:
+	var root := get_parent()
+	for i in count:
+		var g := RigidBody3D.new()
+		g.add_to_group("gibs")
+		g.mass = 0.08
+		g.collision_layer = 2
+		g.collision_mask = 1 | 2
+		g.continuous_cd = true
+		g.contact_monitor = true
+		g.max_contacts_reported = 1
+		var sz := randf_range(0.02, 0.045)
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = Vector3.ONE * sz
+		cs.shape = bs
+		g.add_child(cs)
+		var st := LP.begin()
+		LP.block(st, Transform3D(), Vector3(sz, sz * randf_range(0.6, 1.2), sz * randf_range(0.7, 1.3)), FLESH if randf() < 0.7 else BODY_COL, 0.4)
+		var mi := MeshInstance3D.new()
+		mi.mesh = LP.finish(st, LP.material(0.4))
+		g.add_child(mi)
+		root.add_child(g)
+		g.global_position = pos + Vector3(randf_range(-0.04, 0.04), randf_range(-0.04, 0.04), randf_range(-0.04, 0.04))
+		g.linear_velocity = (dir + Vector3(randf_range(-0.7, 0.7), randf_range(-0.2, 0.9), randf_range(-0.7, 0.7))).normalized() * randf_range(3.0, 7.0)
+		g.angular_velocity = Vector3(randf_range(-20, 20), randf_range(-20, 20), randf_range(-20, 20))
+		g.body_entered.connect(func(_b):
+			var bl := get_tree().get_first_node_in_group("blood")
+			if bl and is_instance_valid(g) and g.linear_velocity.length() > 1.0:
+				bl.splat_at(g.global_position, Vector3.UP, null, randf_range(0.04, 0.08), true))

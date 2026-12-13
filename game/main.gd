@@ -56,7 +56,9 @@ func _spawn_start_props() -> void:
 	var bench: Vector3 = world.bench_top
 	# rifle lying on its side on the bench, muzzle pointing left
 	var rifle_basis := Basis(Vector3.UP, PI * 0.5) * Basis(Vector3.BACK, PI * 0.5)
-	Spawn.spawn("remington", self, Transform3D(rifle_basis, bench + Vector3(0.05, 0.03, 0.05)))
+	var rifle = Spawn.spawn("remington", self, Transform3D(rifle_basis, bench + Vector3(0.05, 0.03, 0.05)))
+	rifle.attach(Spawn.spawn("scope", self, rifle.global_transform), "top_rail")
+	Spawn.spawn_attachment_row(self, bench + Vector3(0.0, 0.0, 0.22), 0.0)
 	Spawn.spawn_round_row(self, bench + Vector3(0.0, 0.0, -0.22), 0.0, 10)
 	Spawn.spawn("dummy", self, Transform3D(Basis(), Vector3(0.0, 0.0, -4.5)))
 	Spawn.spawn("dummy", self, Transform3D(Basis(Vector3.UP, 0.4), Vector3(2.2, 0.0, -7.0)))
@@ -89,19 +91,32 @@ func menu_action(id: String) -> void:
 			_ammo_tray(c, yaw)
 			Spawn.spawn_round_row(self, c, yaw, 5)
 		"spawn_remington":
-			spawn_in_front("remington", 1.0)
+			var g = spawn_in_front("remington", 1.0)
+			if g:
+				g.attach(Spawn.spawn("scope", self, g.global_transform), "top_rail")
+		"spawn_attachments":
+			var head2: Vector3 = player.head_position()
+			var fwd2: Vector3 = -player.camera.global_transform.basis.z
+			fwd2.y = 0
+			fwd2 = fwd2.normalized()
+			var c2 := Vector3(head2.x, head2.y - 0.5, head2.z) + fwd2 * 0.5
+			var yaw2 := atan2(-fwd2.x, -fwd2.z)
+			var tray := _ammo_tray(c2, yaw2, Vector3(0.7, 0.02, 0.16))
+			Spawn.spawn_attachment_row(self, c2, yaw2, true)
 		"clean":
 			blood.clean()
+			for g in get_tree().get_nodes_in_group("gibs"):
+				g.queue_free()
 		"reset":
 			get_tree().reload_current_scene()
 
 ## Small floating tray so spawned rounds don't fall on the floor.
-func _ammo_tray(top_center: Vector3, yaw: float) -> void:
+func _ammo_tray(top_center: Vector3, yaw: float, size := Vector3(0.16, 0.02, 0.1)) -> StaticBody3D:
 	var sb := StaticBody3D.new()
 	sb.collision_layer = 1
 	var cs := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
-	bs.size = Vector3(0.16, 0.02, 0.1)
+	bs.size = size
 	cs.shape = bs
 	sb.add_child(cs)
 	var mi := MeshInstance3D.new()
@@ -114,3 +129,4 @@ func _ammo_tray(top_center: Vector3, yaw: float) -> void:
 	sb.add_child(mi)
 	add_child(sb)
 	sb.global_transform = Transform3D(Basis(Vector3.UP, yaw), top_center - Vector3(0, 0.01, 0))
+	return sb

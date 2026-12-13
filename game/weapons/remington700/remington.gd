@@ -45,7 +45,15 @@ var _load_cd := 0.0
 var _flash: MeshInstance3D
 var _flash_light: OmniLight3D
 var _flash_t := 0.0
-var _scope_vp: SubViewport
+var _bipod_shape: CollisionShape3D
+
+# attachment slots (gun space). Rails slide along Z within `range`.
+var slots := {
+	"top_rail": {"pos": Vector3(0, 0.056, 0.06), "range": Vector2(-0.03, 0.03), "accepts": ["scope"], "item": null},
+	"muzzle": {"pos": Vector3(0, 0, -0.505), "range": Vector2(0, 0), "accepts": ["suppressor"], "item": null},
+	"under": {"pos": Vector3(0, -0.07, -0.2), "range": Vector2(-0.08, 0.06), "accepts": ["bipod"], "item": null},
+	"side": {"pos": Vector3(0.022, -0.035, -0.17), "range": Vector2(-0.08, 0.06), "accepts": ["laser"], "item": null},
+}
 
 func _ready() -> void:
 	add_to_group("guns")
@@ -73,7 +81,6 @@ func _ready() -> void:
 
 	_add_box_shape(Vector3(0.046, 0.145, 0.85), Vector3(0, -0.08, 0.161))   # stock
 	_add_box_shape(Vector3(0.034, 0.105, 0.785), Vector3(0, -0.028, -0.108))  # action + barrel
-	_add_box_shape(Vector3(0.04, 0.05, 0.32), Vector3(0, 0.06, 0.05))        # scope
 
 	_add_grab_point("grip", _sphere(0.055), Transform3D(Basis(), GRIP_POS), 0.0)
 	_add_grab_point("fore", _box(Vector3(0.08, 0.09, 0.36)), Transform3D(Basis(), Vector3(0, -0.045, -0.12)), 0.0)
@@ -88,7 +95,7 @@ func _ready() -> void:
 	_load_zone.add_child(lz)
 	add_child(_load_zone)
 
-	_build_scope()
+	_fit_slots()
 	_build_flash()
 	_apply_visuals()
 
@@ -149,68 +156,6 @@ func _add_grab_point(kind: String, shape: Shape3D, xf: Transform3D, priority: fl
 	add_child(a)
 	return a
 
-func _build_scope() -> void:
-	var LP := preload("res://game/core/lowpoly.gd")
-	var st := LP.begin()
-	var col := Color(0.07, 0.07, 0.08)
-	var y := 0.062
-	# tube (rear -> front), eyepiece, objective bell, rings
-	LP.prism(st, Transform3D(Basis(), Vector3(0, y, 0.205)), 12, 0.07, Vector2(0.019, 0.019), Vector2(0.0145, 0.0145), col)
-	LP.prism(st, Transform3D(Basis(), Vector3(0, y, 0.135)), 12, 0.19, Vector2(0.0127, 0.0127), Vector2(0.0127, 0.0127), col)
-	LP.prism(st, Transform3D(Basis(), Vector3(0, y, -0.055)), 12, 0.07, Vector2(0.0135, 0.0135), Vector2(0.022, 0.022), col)
-	LP.prism(st, Transform3D(Basis(), Vector3(0, y + 0.0128, 0.09)), 6, 0.035, Vector2(0.004, 0.004), Vector2(0.004, 0.004), col)
-	for z in [0.165, -0.005]:
-		LP.block(st, Transform3D(Basis(), Vector3(0, y - 0.004, z)), Vector3(0.032, 0.036, 0.016), Color(0.11, 0.11, 0.12), 0.3)
-		LP.block(st, Transform3D(Basis(), Vector3(0, (y - 0.004 + 0.025) * 0.5 - 0.008, z)), Vector3(0.018, 0.03, 0.014), Color(0.11, 0.11, 0.12), 0.2)
-	var scope := MeshInstance3D.new()
-	scope.name = "Scope"
-	scope.mesh = LP.finish(st, LP.material(0.45))
-	add_child(scope)
-
-	_scope_vp = SubViewport.new()
-	_scope_vp.size = Vector2i(384, 384)
-	_scope_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	_scope_vp.msaa_3d = Viewport.MSAA_DISABLED
-	add_child(_scope_vp)
-	var cam := Camera3D.new()
-	cam.fov = 4.5
-	cam.near = 0.05
-	cam.far = 500.0
-	_scope_vp.add_child(cam)
-	var follow := RemoteTransform3D.new()
-	follow.position = Vector3(0, y, -0.13)
-	add_child(follow)
-	follow.remote_path = follow.get_path_to(cam)
-
-	var lens := MeshInstance3D.new()
-	var q := QuadMesh.new()
-	q.size = Vector2(0.03, 0.03)
-	lens.mesh = q
-	lens.position = Vector3(0, y, 0.2055)
-	var sm := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = """
-shader_type spatial;
-render_mode unshaded, cull_back;
-uniform sampler2D view : source_color, filter_linear;
-void fragment() {
-	vec2 uv = UV;
-	vec2 c = uv - 0.5;
-	float r = length(c);
-	vec3 col = texture(view, uv).rgb;
-	float line = 0.0025;
-	float cross = (abs(c.x) < line && r < 0.45) || (abs(c.y) < line && r < 0.45) ? 1.0 : 0.0;
-	float thick = (abs(c.x) < 0.007 && abs(c.y) > 0.17 && r < 0.5) || (abs(c.y) < 0.007 && abs(c.x) > 0.17 && r < 0.5) ? 1.0 : 0.0;
-	col = mix(col, vec3(0.0), max(cross, thick));
-	col *= smoothstep(0.5, 0.42, r);
-	ALBEDO = col;
-}
-"""
-	sm.shader = sh
-	sm.set_shader_parameter("view", _scope_vp.get_texture())
-	lens.material_override = sm
-	add_child(lens)
-
 func _build_flash() -> void:
 	_flash = MeshInstance3D.new()
 	var q := QuadMesh.new()
@@ -259,7 +204,6 @@ func on_hand_grab(hand: Node, kind: String) -> void:
 		"grip":
 			grip_hand = hand
 			_trigger_armed = false
-			_scope_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		"fore":
 			fore_hand = hand
 		"bolt":
@@ -271,7 +215,6 @@ func on_hand_release(hand: Node, kind: String) -> void:
 			if grip_hand == hand:
 				grip_hand = null
 				set_trigger(0.0)
-				_scope_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		"fore":
 			if fore_hand == hand:
 				fore_hand = null
@@ -380,31 +323,43 @@ func pull_trigger() -> void:
 	_fire()
 
 func _fire() -> void:
-	var muzzle := global_transform * MUZZLE
+	var sup = slot_item("muzzle")
+	var muzzle := global_transform * (MUZZLE + (Vector3(0, 0, -0.17) if sup else Vector3.ZERO))
 	var dir := -global_transform.basis.z.normalized()
 	var excl: Array[RID] = [get_rid()]
 	for h in [grip_hand, fore_hand, bolt_hand]:
 		if h and is_instance_valid(h):
 			excl.append(h.get_rid())
+	for sname in slots:
+		var it = slots[sname].item
+		if is_instance_valid(it):
+			excl.append(it.get_rid())
 	var bal := get_tree().get_first_node_in_group("ballistics")
 	if bal:
 		bal.fire(muzzle, dir, 850.0, 1.0, excl)
 	var sfx := get_tree().get_first_node_in_group("sfx")
 	if sfx:
-		sfx.play("shot", muzzle, 2.0)
+		if sup:
+			sfx.play("shot_suppressed", muzzle, -2.0)
+		else:
+			sfx.play("shot", muzzle, 2.0)
 	# recoil: backwards shove applied above the centre of mass -> muzzle climbs
 	var b := global_transform.basis
 	apply_impulse(b.z * 6.5, b * Vector3(0, 0.07, 0.0))
 	_flash_t = 0.05
+	_flash.position = MUZZLE + Vector3(0, 0, -0.05 - (0.17 if sup else 0.0))
+	_flash.scale = Vector3.ONE * (0.35 if sup else 1.0)
 	_flash.visible = true
 	_flash.rotation.z = randf() * TAU
-	_flash_light.light_energy = 6.0
+	_flash_light.light_energy = 1.5 if sup else 6.0
 
 func _physics_process(delta: float) -> void:
 	_load_cd = maxf(0.0, _load_cd - delta)
+	_check_attach()
 	if slide > 0.7 and _load_cd <= 0.0:
-		for b in _load_zone.get_overlapping_bodies():
-			if b.has_meta("round") and not b.spent and b.held_by != null:
+		var zone := global_transform * LOAD_ZONE
+		for b in get_tree().get_nodes_in_group("rounds"):
+			if not b.spent and b.held_by != null and b.global_position.distance_to(zone) < 0.06:
 				if mag < MAG_CAP:
 					mag += 1
 				elif chamber == EMPTY:
@@ -427,3 +382,90 @@ func _process(delta: float) -> void:
 		if _flash_t <= 0.0:
 			_flash.visible = false
 			_flash_light.light_energy = 0.0
+
+
+# ------------------------------------------------------------------ attachments
+
+## Fit the under/side rail heights to the actual stock shape around the fore-end.
+func _fit_slots() -> void:
+	var handle := _model.find_child("Handle", true, false)
+	var mi: MeshInstance3D = handle if handle is MeshInstance3D else null
+	if mi == null and handle:
+		for c in handle.get_children():
+			if c is MeshInstance3D:
+				mi = c
+	if mi == null or mi.mesh == null:
+		return
+	var xf: Transform3D = mi.transform if mi == handle else handle.transform * mi.transform
+	var verts: PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var miny := INF
+	var maxx := -INF
+	for v in verts:
+		var g: Vector3 = xf * v
+		if g.z > -0.26 and g.z < -0.12:
+			miny = minf(miny, g.y)
+			maxx = maxf(maxx, g.x)
+	if miny < INF:
+		slots["under"].pos = Vector3(0, miny - 0.002, -0.2)
+		slots["side"].pos = Vector3(maxx + 0.001, (miny + 0.0) * 0.5, -0.17)
+
+func slot_position(sname: String) -> Vector3:
+	return slots[sname].pos
+
+func slot_range(sname: String) -> Vector2:
+	return slots[sname].range
+
+func slot_item(sname: String):
+	var it = slots[sname].item
+	return it if is_instance_valid(it) else null
+
+func release_slot(sname: String) -> void:
+	if slots.has(sname):
+		slots[sname].item = null
+	on_attachment_changed()
+
+func on_attachment_changed() -> void:
+	for sname in slots:
+		var it = slots[sname].item
+		if it != null and not is_instance_valid(it):
+			slots[sname].item = null
+	update_bipod()
+
+## Put an attachment on directly (used when spawning).
+func attach(item: RigidBody3D, sname: String, slide := 0.0) -> void:
+	slots[sname].item = item
+	item.attach_to(self, sname, slide)
+
+func _check_attach() -> void:
+	for a in get_tree().get_nodes_in_group("attachments"):
+		if a.gun != null or a.held_by == null or Time.get_ticks_msec() < a.no_attach_until:
+			continue
+		for sname in slots:
+			var sl: Dictionary = slots[sname]
+			if sl.item != null or not (a.kind in sl.accepts):
+				continue
+			var sp: Vector3 = global_transform * sl.pos
+			var ap: Vector3 = a.global_position
+			if ap.distance_to(sp) < 0.07:
+				# must roughly line up with the barrel
+				if (-a.global_transform.basis.z).dot(-global_transform.basis.z) < 0.6:
+					continue
+				var local_z := clampf((to_local(ap) - sl.pos).z, sl.range.x, sl.range.y)
+				attach(a, sname, local_z)
+				return
+
+## Deployed bipod legs become part of the rifle's collision (so it can rest on things).
+func update_bipod() -> void:
+	var bp = slot_item("under")
+	var deployed: bool = bp != null and bp.bipod_deployed()
+	if deployed:
+		if _bipod_shape == null:
+			_bipod_shape = CollisionShape3D.new()
+			var b := BoxShape3D.new()
+			b.size = Vector3(0.16, 0.2, 0.04)
+			_bipod_shape.shape = b
+			add_child(_bipod_shape)
+		_bipod_shape.position = bp.position + Vector3(0, -0.13, 0)
+	elif _bipod_shape:
+		_bipod_shape.queue_free()
+		_bipod_shape = null

@@ -181,3 +181,28 @@ def ricochet():
     return np.sin(2 * np.pi * np.cumsum(f) / SR) * env(n, 0.002, 0.15) * 0.5 + np.random.randn(n) * env(n, 0.0005, 0.01)
 wav('impact.wav', ricochet())
 print('assets ok')
+
+# --- added: suppressed shot + gore crunch
+def shot_suppressed():
+    n = int(SR * 0.6); t = np.arange(n) / SR
+    thump = lowpass(np.random.randn(n), 0.08) * env(n, 0.001, 0.05) * 3
+    click_ = np.random.randn(n) * env(n, 0.0003, 0.004) * 0.6
+    mech = np.sin(2 * np.pi * 1800 * t) * env(n, 0.0005, 0.01) * 0.3
+    return thump + click_ + mech
+wav('shot_suppressed.wav', shot_suppressed())
+
+def crunch():
+    n = int(SR * 0.45); t = np.arange(n) / SR
+    snaps = np.zeros(n)
+    for k in range(7):
+        o = int(SR * np.random.uniform(0, 0.12)); L = int(SR * 0.02)
+        snaps[o:o + L] += np.random.randn(L) * np.exp(-np.arange(L) / (SR * 0.004))
+    wet = lowpass(np.random.randn(n), 0.12) * env(n, 0.003, 0.12) * 2.5
+    return snaps * 1.2 + wet + np.sin(2 * np.pi * 75 * t) * env(n, 0.001, 0.06)
+wav('crunch.wav', crunch())
+
+def gush():
+    n = int(SR * 0.5)
+    return lowpass(np.random.randn(n), 0.2) * env(n, 0.02, 0.15)
+wav('gush.wav', gush())
+print('extra sounds ok')

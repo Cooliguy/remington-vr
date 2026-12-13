@@ -8,6 +8,7 @@ const BUTTONS := [
 	["spawn_dummy", "SPAWN DUMMY"],
 	["spawn_rounds", "SPAWN ROUNDS"],
 	["spawn_remington", "SPAWN REMINGTON"],
+	["spawn_attachments", "SPAWN ATTACHMENTS"],
 	["clean", "CLEAN BLOOD"],
 	["reset", "RESET SCENE"],
 ]
@@ -23,13 +24,13 @@ func setup(p_player: Node3D) -> void:
 	player = p_player
 	_panel = Node3D.new()
 	# back of left wrist faces -X; panel lies on it, text readable from the -X side
-	_panel.position = Vector3(-0.05, 0.0, 0.115)
+	_panel.position = Vector3(-0.05, 0.0, 0.125)
 	_panel.basis = Basis(Vector3.UP, -PI * 0.5)
 	add_child(_panel)
 
 	var bg := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.11, 0.16, 0.006)
+	bm.size = Vector3(0.11, 0.185, 0.006)
 	bg.mesh = bm
 	var bgm := StandardMaterial3D.new()
 	bgm.albedo_color = Color(0.08, 0.09, 0.1)
@@ -42,13 +43,13 @@ func setup(p_player: Node3D) -> void:
 	title.text = "REMINGTON VR"
 	title.font_size = 32
 	title.pixel_size = 0.0004
-	title.position = Vector3(0, 0.07, 0.001)
+	title.position = Vector3(0, 0.08, 0.001)
 	title.modulate = Color(0.9, 0.25, 0.2)
 	_panel.add_child(title)
 
 	for i in BUTTONS.size():
 		var id: String = BUTTONS[i][0]
-		var y := 0.045 - i * 0.024
+		var y := 0.056 - i * 0.024
 		var btn := Node3D.new()
 		btn.position = Vector3(0, y, 0)
 		_panel.add_child(btn)
@@ -82,7 +83,7 @@ func setup(p_player: Node3D) -> void:
 	_version_label = Label3D.new()
 	_version_label.font_size = 22
 	_version_label.pixel_size = 0.00034
-	_version_label.position = Vector3(0, -0.072, 0.001)
+	_version_label.position = Vector3(0, -0.085, 0.001)
 	_version_label.modulate = Color(0.6, 0.65, 0.7)
 	_panel.add_child(_version_label)
 	_version_label.text = "patch v%d" % int(Engine.get_meta("patch_version", 0))

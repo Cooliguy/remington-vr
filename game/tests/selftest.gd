@@ -108,12 +108,19 @@ func _run() -> void:
 	lc.floats["grip"] = 0.0
 	await frames(5)
 	var loaded := 0
+	var before := {}
+	for n in main.get_children():
+		before[n] = true
+	player.camera.global_transform = Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(0, 1.65, 0))   # look left, away from the bench
+	main.menu_action("spawn_rounds")
+	await frames(30)
+	var fresh: Array = []
+	for n in main.get_children():
+		if not before.has(n) and n.has_meta("round"):
+			fresh.append(n)
+	check("spawn_rounds gives 5 rounds on a tray", fresh.size() == 5, str(fresh.size()))
 	for i in 5:
-		var r: RigidBody3D = null
-		for n in main.get_children():
-			if n.has_meta("round") and not n.spent and not n.is_queued_for_deletion():
-				r = n
-				break
+		var r: RigidBody3D = fresh[i] if i < fresh.size() else null
 		if r == null:
 			break
 		lc.global_transform = Transform3D(Basis(), r.global_position + Vector3(0, 0.07, 0.02))
@@ -122,12 +129,20 @@ func _run() -> void:
 		lc.floats["grip"] = 1.0
 		await frames(3)
 		if lh.held != r:
-			results.append("  (round %d not grabbed: %s)" % [i, lh.held])
+			results.append("  (round %d not grabbed: %s meta=%s r_at=%s)" % [i, lh.held, lh.held.get_meta_list() if lh.held else [], r.global_position])
+		lc.global_position = lc.global_position + Vector3(0, 0.25, 0)
+		await frames(15)
 		var port: Vector3 = gun.global_transform * gun.LOAD_ZONE
 		lc.global_transform = Transform3D(gun.global_transform.basis, port) * lh.PINCH.affine_inverse()
 		await frames(40)
-		if gun.mag + (1 if gun.chamber == gun.LIVE else 0) <= loaded:
-			results.append("  (round %d not loaded: held=%s dist round->zone=%.3f)" % [i, lh.held, r.global_position.distance_to(port) if is_instance_valid(r) else -1.0])
+		if gun.mag + (1 if gun.chamber == gun.LIVE else 0) <= loaded and is_instance_valid(r):
+			var qp := PhysicsPointQueryParameters3D.new()
+			qp.position = port
+			qp.collision_mask = 0xFFFF
+			qp.collide_with_areas = true
+			var at := get_viewport().world_3d.direct_space_state.intersect_point(qp)
+			results.append("  zone has: %s ; round local in gun=%s ; hand local=%s ; ctrl local=%s" % [at.map(func(x): return [x.collider, x.collider.get_meta_list()]), gun.to_local(r.global_position), gun.to_local(lh.global_position), gun.to_local(lc.global_position)])
+			results.append("  (round %d not loaded: held=%s dist round->zone=%.3f hand-ctrl=%.3f slide=%.2f contacts=%s round_contacts=%s gun=%s)" % [i, lh.held, r.global_position.distance_to(port) if is_instance_valid(r) else -1.0, lh.global_position.distance_to(lc.global_position), gun.slide, lh.get_colliding_bodies().map(func(x): return x.get_meta_list()), r.get_colliding_bodies().map(func(x): return [x, x.get_meta_list()]) if is_instance_valid(r) else [], gun])
 		lc.floats["grip"] = 0.0
 		await frames(4)
 		loaded = gun.mag + (1 if gun.chamber == gun.LIVE else 0)
@@ -218,10 +233,113 @@ func _run() -> void:
 	check("dragged head follows", hd.global_position.distance_to(lc.global_position) < 0.45, "dist=%.2f" % hd.global_position.distance_to(lc.global_position))
 	lc.floats["grip"] = 0.0
 
+	# ---------------- dismemberment
+	var Spawn := preload("res://game/content/spawnables.gd")
+	var d3: Node3D = Spawn.spawn("dummy", main, Transform3D(Basis(), Vector3(-3.0, 0.0, -5.0)))
+	await frames(60)
+	var arm: RigidBody3D = d3.bones["upper_arm_r"]
+	var bal = get_tree().get_first_node_in_group("ballistics")
+	var shooter := arm.global_position + Vector3(0, 0, 3.0)
+	bal.fire(shooter, (arm.global_position - shooter).normalized())
+	await frames(20)
+	check("rifle hit severs arm", d3.severed.has("upper_arm_r") and d3.severed.has("hand_r"), str(d3.severed.keys()))
+	await frames(30)
+	check("stump gushes blood", main.blood.drop_count() > 5, "drops=%d" % main.blood.drop_count())
+	await shot("07_dismember", d3.bones["chest"].global_position + Vector3(1.2, 0.5, 1.3), d3.bones["chest"].global_position)
+	# rip the left lower leg off by yanking the foot
+	lc.floats["grip"] = 0.0
+	await frames(3)
+	var foot: RigidBody3D = d3.bones["foot_l"]
+	lc.global_transform = Transform3D(Basis(), foot.global_position + Vector3(0, 0.0, 0.12))
+	lh.snap_to_controller()
+	await frames(1)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	check("grab lower leg", lh.held == foot or lh.held == d3.bones["shin_l"], str(lh.held))
+	var fp := foot.global_position
+	for i in 40:
+		lc.global_position = fp + Vector3(0, 0.03 * i, 0.05 * i)
+		await frames(1)
+	check("yank rips lower leg off", d3.severed.has("foot_l"), str(d3.severed.keys()))
+	lc.floats["grip"] = 0.0
+	await frames(5)
+	# head shot pops the head
+	var hd3: RigidBody3D = d3.bones["head"]
+	var sh2 := hd3.global_position + Vector3(0.0, 0.2, 3.0)
+	bal.fire(sh2, (hd3.global_position - sh2).normalized())
+	await frames(20)
+	check("head shot removes head + kills", d3.severed.has("head") and d3.dead, str(d3.severed.keys()))
+	check("gibs spawned", get_tree().get_nodes_in_group("gibs").size() > 0)
+
+	# ---------------- attachments
+	check("scope attached at start", gun.slot_item("top_rail") != null)
+	var sup: RigidBody3D = null
+	for a in get_tree().get_nodes_in_group("attachments"):
+		if a.kind == "suppressor":
+			sup = a
+	check("suppressor on bench", sup != null)
+	rc.floats["trigger"] = 0.0
+	rc.global_transform = Transform3D(Basis.looking_at(Vector3(0, 0, -1), Vector3.UP), Vector3(0.15, 1.3, -0.3))
+	await frames(60)
+	lc.global_transform = Transform3D(Basis(), sup.global_position + Vector3(0, 0.06, 0))
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	check("grab suppressor", lh.held == sup, str(lh.held))
+	var mz: Vector3 = gun.global_transform * gun.slot_position("muzzle")
+	lc.global_transform = Transform3D(gun.global_transform.basis, mz + gun.global_transform.basis * Vector3(0, 0, -0.06)) * lh._held_offset.affine_inverse()
+	for i in 60:
+		await frames(1)
+		if gun.slot_item("muzzle") != null:
+			break
+	check("suppressor snaps onto muzzle", gun.slot_item("muzzle") == sup and lh.held == null, "held=%s" % lh.held)
+	lc.floats["grip"] = 0.0
+	await frames(3)
+	# adjust the scope: grab, slide back, zoom, pull off
+	var scope: RigidBody3D = gun.slot_item("top_rail")
+	var s0: float = scope.slide
+	lc.global_transform = Transform3D(Basis(), scope.grab_global())
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	check("grab attached scope", lh.held == scope and lh.held_kind == "attachment", "%s %s" % [lh.held, lh.held_kind])
+	lc.global_position = gun.global_transform * (gun.slot_position("top_rail") + Vector3(0, 0, 0.025))
+	await frames(5)
+	check("scope slides on rail", absf(scope.slide - 0.025) < 0.004, "%.3f -> %.3f" % [s0, scope.slide])
+	lc.floats["trigger"] = 1.0
+	await frames(2)
+	lc.floats["trigger"] = 0.0
+	await frames(2)
+	check("trigger cycles zoom", scope.mode == 1, "mode=%d" % scope.mode)
+	lc.global_position = gun.global_transform * (gun.slot_position("top_rail") + Vector3(0, 0.25, 0))
+	await frames(5)
+	check("pulling takes scope off", gun.slot_item("top_rail") == null and lh.held == scope and lh.held_kind == "body", "slot=%s held=%s kind=%s scope.gun=%s" % [gun.slot_item("top_rail"), lh.held, lh.held_kind, scope.gun])
+	lc.floats["grip"] = 0.0
+	await frames(3)
+
+	if not shots_dir.is_empty():
+		var Sp2 := preload("res://game/content/spawnables.gd")
+		var bp = Sp2.spawn("bipod", main, gun.global_transform)
+		gun.attach(bp, "under", 0.0)
+		bp.cycle_mode()
+		var lz = Sp2.spawn("laser", main, gun.global_transform)
+		gun.attach(lz, "side", 0.0)
+		lz.cycle_mode()
+		gun.attach(scope, "top_rail", 0.0)
+		await frames(40)
+		var gp: Vector3 = gun.global_position
+		var gb: Basis = gun.global_transform.basis
+		await shot("08_attachments", gp + gb * Vector3(0.55, 0.12, -0.05), gp + gb * Vector3(0, 0, -0.15))
+		await shot("09_laser", gp + gb * Vector3(-0.3, 0.3, 0.6), gp + gb * Vector3(0, 0, -3.0))
+
 	main.menu_action("spawn_dummy")
 	main.menu_action("spawn_rounds")
 	await frames(10)
-	check("menu spawn dummy", get_tree().get_nodes_in_group("dummies").size() == 3)
+	check("menu spawn dummy", get_tree().get_nodes_in_group("dummies").size() == 4)
+	main.menu_action("spawn_attachments")
+	await frames(10)
 	main.menu_action("clean")
 	await frames(2)
 	check("clean blood", main.blood.splat_count() == 0)

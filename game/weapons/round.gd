@@ -12,6 +12,7 @@ var _landed := false
 
 func _ready() -> void:
 	set_meta("round", true)
+	add_to_group("rounds")
 	mass = 0.025
 	continuous_cd = true
 	collision_layer = 2
@@ -55,9 +56,14 @@ static func get_round_mesh() -> Mesh:
 
 func on_hand_grab(hand, _kind) -> void:
 	held_by = hand
+	# a pinched round is carried kinematically and shouldn't shove or snag on anything
+	collision_layer = 0
+	collision_mask = 0
 
 func on_hand_release(_hand, _kind) -> void:
 	held_by = null
+	collision_layer = 2
+	collision_mask = 1 | 2 | 4
 
 func _on_body_entered(_b: Node) -> void:
 	if linear_velocity.length() > 1.2:

@@ -29,6 +29,7 @@ var _drop_mat: StandardMaterial3D
 var _hole_mat: StandardMaterial3D
 var _quad: QuadMesh
 var _wounds: Array = []   # [node3d, time_left, next_drip]
+var _gushers: Array = []  # [node3d, time_left, strength, phase]
 var _splat_sound_cd := 0.0
 var _space: PhysicsDirectSpaceState3D
 
@@ -114,7 +115,16 @@ func splat_at(pos: Vector3, normal: Vector3, body: Node3D, size: float, big := f
 	var s := _new_splat(mat, size)
 	_attach(s, pos, normal, body)
 
+## Pulsing arterial spurt from a stump. `node` is a Node3D attached at the stump whose -Z
+## points out of the wound. Lasts `duration` seconds, fading out.
+func gusher(node: Node3D, duration: float, strength: float) -> void:
+	_gushers.append([node, duration, strength, 0.0, duration])
+
 func clean() -> void:
+	for g in _gushers:
+		if is_instance_valid(g[0]):
+			g[0].queue_free()
+	_gushers.clear()
 	for s in _splats:
 		if is_instance_valid(s):
 			s.queue_free()
@@ -197,6 +207,38 @@ func _physics_process(delta: float) -> void:
 		if w[1] <= 0.0:
 			w[0].queue_free()
 			_wounds.remove_at(wi)
+
+	# gushers: heartbeat-pulsed spurts out of stumps
+	for gi in range(_gushers.size() - 1, -1, -1):
+		var g = _gushers[gi]
+		if not is_instance_valid(g[0]):
+			_gushers.remove_at(gi)
+			continue
+		g[1] -= delta
+		g[3] += delta
+		if g[1] <= 0.0:
+			g[0].queue_free()
+			_gushers.remove_at(gi)
+			continue
+		var fade: float = clampf(g[1] / g[4], 0.0, 1.0)
+		var beat := pow(maxf(0.0, sin(g[3] * TAU * 1.4)), 3.0)
+		var n := int(round((0.6 + beat * 4.0) * g[2] * fade))
+		if n > 0:
+			var node: Node3D = g[0]
+			var out := -node.global_transform.basis.z
+			var base_v := Vector3.ZERO
+			var body := node.get_parent()
+			if body is RigidBody3D:
+				base_v = body.linear_velocity
+			var sp := (1.2 + beat * 2.8) * (0.4 + 0.6 * fade)
+			for k in n:
+				if _pos.size() >= MAX_DROPS:
+					_kill(0)
+				var d := (out + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.22).normalized()
+				_pos.append(node.global_position + d * 0.01)
+				_vel.append(base_v + d * sp * randf_range(0.7, 1.2))
+				_size.append(randf_range(0.008, 0.015))
+				_life.append(4.0)
 
 	var q := PhysicsRayQueryParameters3D.new()
 	q.collision_mask = MASK

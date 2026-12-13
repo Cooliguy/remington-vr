@@ -43,6 +43,8 @@ var _has_last := false
 var _stuck_time := 0.0
 var _pending_exceptions: Array = []   # [body, time_left]
 var _fade := 1.0
+var _extra_exception: PhysicsBody3D = null
+var _trig_down := false
 
 signal grabbed(body: RigidBody3D, kind: String)
 signal released(body: RigidBody3D, kind: String)
@@ -122,6 +124,8 @@ func _target_transform() -> Transform3D:
 	var t: Transform3D = controller.global_transform
 	if held_kind == "bolt" and is_instance_valid(held):
 		t.origin = held.bolt_knob_global()
+	elif held_kind == "attachment" and is_instance_valid(held):
+		t.origin = held.grab_global()
 	return t
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
@@ -223,8 +227,26 @@ func _physics_process(delta: float) -> void:
 	else:
 		visual.set_curl(trig, grip, maxf(grip, trig * 0.4) * 0.9)
 
-	if held and held_kind != "bolt":
+	if held and held_kind in ["body", "grip", "fore"]:
 		_drive_held(delta)
+	elif held_kind == "round" and is_instance_valid(held):
+		held.global_transform = global_transform * PINCH
+	if held_kind == "body" and is_instance_valid(held) and held.has_meta("ragdoll_part"):
+		var d = held.dummy if "dummy" in held else null
+		if is_instance_valid(d):
+			var pull := (controller.global_transform.origin - global_position).length()
+			d.strain(held, pull, delta)
+	# trigger while holding an attachment = change its mode (zoom / laser / bipod)
+	var trig_edge := not _trig_down and trig > 0.75
+	if trig > 0.75:
+		_trig_down = true
+	elif trig < 0.35:
+		_trig_down = false
+	if trig_edge and is_instance_valid(held) and held.has_meta("attachment") and held_kind != "grip":
+		held.cycle_mode()
+	if held_kind == "attachment" and is_instance_valid(held):
+		if held.drive_adjust(controller.global_transform.origin):
+			_pull_off_attachment()
 	if held_kind == "grip" and is_instance_valid(held):
 		held.set_trigger(trig)
 	elif held_kind == "bolt" and is_instance_valid(held):
@@ -278,6 +300,11 @@ func try_grab() -> void:
 				hold_curl = 0.72
 			"bolt":
 				hold_curl = 0.78
+			"attachment":
+				hold_curl = 0.7
+				if is_instance_valid(gun.gun):
+					add_collision_exception_with(gun.gun)
+					_extra_exception = gun.gun
 		gun.on_hand_grab(self, kind)
 		grabbed.emit(gun, kind)
 		return
@@ -311,6 +338,12 @@ func try_grab() -> void:
 		best_body.angular_velocity = Vector3.ZERO
 		hold_curl = 0.45
 		held_kind = "round"
+		# tiny + light: carried kinematically between the fingers instead of by a joint
+		best_body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		best_body.freeze = true
+		best_body.on_hand_grab(self, held_kind)
+		grabbed.emit(best_body, held_kind)
+		return
 	elif best_body.has_meta("ragdoll_part"):
 		hold_curl = 0.75
 	else:
@@ -319,6 +352,17 @@ func try_grab() -> void:
 	if best_body.has_method("on_hand_grab"):
 		best_body.on_hand_grab(self, held_kind)
 	grabbed.emit(best_body, held_kind)
+
+## Pulled an attached attachment off its rail: it becomes a normal held object.
+func _pull_off_attachment() -> void:
+	var a := held
+	a.on_hand_release(self, "attachment")
+	a.detach()
+	held_kind = "body"
+	hold_curl = 0.6
+	add_collision_exception_with(a)
+	a.on_hand_grab(self, "body")
+	_make_joint(a)
 
 func _make_joint(body: RigidBody3D) -> void:
 	var j := Generic6DOFJoint3D.new()
@@ -339,8 +383,15 @@ func release() -> void:
 	if joint and is_instance_valid(joint):
 		joint.queue_free()
 	joint = null
+	if is_instance_valid(_extra_exception):
+		_pending_exceptions.append([_extra_exception, 0.3])
+	_extra_exception = null
 	if is_instance_valid(b):
 		_pending_exceptions.append([b, 0.3])
+		if kind == "round":
+			b.freeze = false
+			b.linear_velocity = linear_velocity
+			b.angular_velocity = angular_velocity
 		if b.has_method("on_hand_release"):
 			b.on_hand_release(self, kind)
 	_clear_held()
@@ -348,6 +399,8 @@ func release() -> void:
 
 ## Called by a gun when it consumes the round we hold, etc.
 func force_drop() -> void:
+	if held_kind == "round" and is_instance_valid(held):
+		held.freeze = false
 	if joint and is_instance_valid(joint):
 		joint.queue_free()
 	joint = null
