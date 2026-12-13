@@ -8,6 +8,7 @@ exec(open(os.path.join(HERE, "mk.py")).read())
 exec(open(os.path.join(HERE, "m4.py")).read())
 exec(open(os.path.join(HERE, "texture.py")).read())
 exec(open(os.path.join(HERE, "shotgun.py")).read())
+exec(open(os.path.join(HERE, "spawngun.py")).read())
 import time
 what = sys.argv[1] if len(sys.argv) > 1 else "m4"
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -103,3 +104,13 @@ if what == "shotgun":
     parts["Barrels"].rotation_euler.x = -0.6
     render("sg_open", (0.45, 0.1, 0.25), (0, -0.05, 0.0), lens=40)
     parts["Barrels"].rotation_euler.x = 0.0
+
+if what == "spawngun":
+    C, parts = build_spawngun()
+    LK = {"SPG_White": "white_poly", "SPG_Frame": "anodized", "SPG_Grip": "polymer", "SPG_Metal": "nitride", "SPG_Glow": "glow"}
+    for n, ob in parts.items():
+        bake_object(ob, LK, 512 if n == "SpawnGun" else 64, "/tmp/renders/tex", "SPG_" + n)
+    os.makedirs(os.path.join(ROOT, "game/weapons/spawngun"), exist_ok=True)
+    export_glb(os.path.join(ROOT, "game/weapons/spawngun/spawngun.glb"), list(parts.values()))
+    render("spg_34", (0.3, -0.25, 0.15), (0, -0.07, -0.02), lens=50)
+    render("spg_side", (0.6, 0.06, -0.02), (0, 0.06, -0.02), ortho=0.3)

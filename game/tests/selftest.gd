@@ -394,6 +394,7 @@ func _run() -> void:
 	await _crew_tests()
 	await _shotgun_tests()
 	await _holster_tests()
+	await _spawngun_tests()
 
 	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
@@ -1002,3 +1003,99 @@ func _holster_tests() -> void:
 	check("HOL: mag stored on the hip", got != null and is_instance_valid(got) and got.has_meta("holstered"), str(got.get_meta("holstered", "") if is_instance_valid(got) else "gone"))
 	rc.floats["grip"] = 0.0
 	await frames(5)
+
+# ======================================================================= spawn gun
+func _spawngun_tests() -> void:
+	var hm := get_tree().get_first_node_in_group("holsters")
+	var spg: RigidBody3D = get_tree().get_first_node_in_group("spawn_gun")
+	check("SPG: spawn gun starts on the right hip", spg != null and hm.slots["hip_r"].item == spg)
+	if spg == null:
+		return
+	var rc: Node3D = player.right_ctrl
+	var rh: RigidBody3D = player.right_hand
+	var lh: RigidBody3D = player.left_hand
+	rh.release(); lh.release()
+	rc.floats["grip"] = 0.0; rc.floats["trigger"] = 0.0
+	player.left_ctrl.floats["grip"] = 0.0
+	await frames(5)
+	rc.global_position = hm.slot_xform("hip_r").origin
+	rh.snap_to_controller()
+	await frames(3)
+	rc.floats["grip"] = 1.0
+	await frames(4)
+	check("SPG: draw it from the hip", rh.held == spg and rh.held_kind == "grip", "%s %s" % [rh.held, rh.held_kind])
+	# aim at the floor in front, menu: A -> aim at SHOTGUN -> trigger
+	var at := Vector3(0.0, 1.2, -1.0)
+	rc.global_transform = Transform3D(Basis.looking_at(Vector3(0, -0.55, -1), Vector3.UP), at)
+	await frames(40)
+	rc.buttons["ax_button"] = true
+	await frames(2)
+	rc.buttons["ax_button"] = false
+	await frames(3)
+	check("SPG: A opens the floating menu", spg.menu_open)
+	# point the muzzle at the SHOTGUN cell
+	var idx := -1
+	for i in spg.ENTRIES.size():
+		if spg.ENTRIES[i][0] == "shotgun":
+			idx = i
+	for k in 60:
+		var cell_g: Vector3 = spg._menu.global_transform * spg._cell_center(idx % spg.COLS, idx / spg.COLS)
+		await _aim_spawngun(spg, rc, cell_g)
+		if spg._hover == "shotgun":
+			break
+	check("SPG: aiming at an entry highlights it", spg._hover == "shotgun", "hover=%s" % spg._hover)
+	await shot("22_spawngun_menu", player.head_position() + Vector3(0.0, 0.05, 0.05), spg._menu.global_position)
+	rc.floats["trigger"] = 1.0
+	await frames(3)
+	rc.floats["trigger"] = 0.0
+	await frames(3)
+	check("SPG: trigger picks it and closes the menu", spg.selected == "shotgun" and not spg.menu_open)
+	# aim at the floor and spawn
+	rc.global_transform = Transform3D(Basis.looking_at(Vector3(0, -0.8, -1), Vector3.UP), at)
+	await frames(30)
+	var before := 0
+	for g in get_tree().get_nodes_in_group("guns"):
+		if g.get_meta("gun", "") == "shotgun":
+			before += 1
+	rc.floats["trigger"] = 1.0
+	await frames(3)
+	rc.floats["trigger"] = 0.0
+	await frames(10)
+	var after := 0
+	var made: Node = null
+	for g in get_tree().get_nodes_in_group("guns"):
+		if g.get_meta("gun", "") == "shotgun":
+			after += 1
+			made = g
+	check("SPG: trigger spawns it where the laser lands", after == before + 1, "%d -> %d target=%s" % [before, after, spg._target_pos])
+	await shot("22_spawngun", player.head_position() + Vector3(0.6, 0.2, 0.4), spg._target_pos)
+	# B deletes what you aim at
+	if made:
+		await frames(40)
+		for k in 40:
+			await _aim_spawngun(spg, rc, made.global_position)
+			if spg._target_body == made:
+				break
+		rc.buttons["by_button"] = true
+		await frames(2)
+		rc.buttons["by_button"] = false
+		await frames(3)
+		check("SPG: B deletes the aimed-at gun", not is_instance_valid(made) or made.is_queued_for_deletion(), "target=%s" % spg._target_body)
+		# B on the floor must not delete the world
+		var floor_before := get_tree().current_scene.find_child("Floor", true, false)
+		spg.delete_target(floor_before)
+		await frames(2)
+		check("SPG: B never deletes the level", is_instance_valid(floor_before) and not floor_before.is_queued_for_deletion())
+	rc.floats["grip"] = 0.0
+	await frames(5)
+
+## Rotate the controller so the spawn gun's muzzle points at `p` (closed loop, like a hand correcting).
+func _aim_spawngun(spg: Node3D, rc: Node3D, p: Vector3) -> void:
+	var mz: Transform3D = spg.muzzle_global()
+	var cur: Vector3 = (-mz.basis.z).normalized()
+	var want: Vector3 = (p - mz.origin).normalized()
+	var ax := cur.cross(want)
+	if ax.length() > 1e-5:
+		var ang := cur.angle_to(want)
+		rc.global_transform = Transform3D(Basis(ax.normalized(), ang * 0.8) * rc.global_transform.basis, rc.global_position)
+	await frames(2)

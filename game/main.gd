@@ -53,6 +53,10 @@ func _ready() -> void:
 	holsters.player = player
 	add_child(holsters)
 	holsters.setup_hands([player.left_hand, player.right_hand])
+	# the spawn gun replaces the wrist menu: it starts on the right hip
+	var spg = Spawn.spawn("spawngun", self, Transform3D(Basis(), player.head_position()))
+	holsters.store(spg, "hip_r")
+	player.wrist_menu.enabled = false
 	sheath = Sheath.new()
 	sheath.name = "Sheath"
 	sheath.player = player

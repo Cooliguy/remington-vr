@@ -9,6 +9,7 @@ const Part := preload("res://game/weapons/parts/part.gd")
 const M4 := preload("res://game/weapons/m4/m4.gd")
 const Knife := preload("res://game/weapons/knife/knife.gd")
 const Shotgun := preload("res://game/weapons/shotgun/shotgun.gd")
+const SpawnGun := preload("res://game/weapons/spawngun/spawngun.gd")
 ## every removable part kind (scope/suppressor/bipod/laser fit the Remington; all but the bipod fit the M4)
 const PARTS := ["scope", "suppressor", "bipod", "laser", "flash_hider", "barrel_10", "barrel_14", "barrel_20",
 	"mag", "bcg", "charging_handle"]
@@ -43,6 +44,11 @@ static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 			m.global_transform = xf
 			m.assemble_default(func(k: String): return spawn(k, parent, xf))
 			return m
+		"spawngun":
+			var spg: RigidBody3D = SpawnGun.new()
+			parent.add_child(spg)
+			spg.global_transform = xf
+			return spg
 		"shotgun":
 			var sg: RigidBody3D = Shotgun.new()
 			parent.add_child(sg)

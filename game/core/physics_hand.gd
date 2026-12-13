@@ -95,6 +95,7 @@ func setup(ctrl: Node3D, p_side: float, player_body: PhysicsBody3D) -> void:
 	contact_monitor = true
 	max_contacts_reported = 4
 	set_meta("is_hand", true)
+	add_to_group("hands")
 	var pm := PhysicsMaterial.new()
 	pm.friction = 1.0
 	pm.rough = true
