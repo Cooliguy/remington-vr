@@ -25,8 +25,14 @@ and will be called out in the release notes.
 | Trigger | fire (while holding the pistol grip) |
 | Wrist menu | turn the back of your left hand towards your face, poke buttons with your right index finger |
 
-Fingers have physics: each finger curls until it touches something (the held object, a table edge,
-a dummy), so hands wrap around what they hold.
+Fingers have physics (Beyond-Sandbox style): every finger joint is a spring that chases your controller
+input, collides with the world both ways (rests on surfaces, bends back when you press your hand onto a
+table, wraps around what you hold), wobbles when you swing your hand and flicks light objects it hits.
+Throws use the peak of your recent hand speed, so they carry.
+
+Dummies are active ragdolls: they balance, keep standing when you grab an arm (only that limb goes soft),
+cower when you aim a gun at them or swing a fist at them, flinch when hit, look at you, and flail when
+you lift or drag them. Big hits stun them (floppy) and they get back up.
 
 ### Reloading the Remington 700
 1. Hold the pistol grip with one hand.

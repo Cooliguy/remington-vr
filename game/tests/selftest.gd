@@ -78,6 +78,9 @@ func _run() -> void:
 	for k in 9:
 		await frames(10)
 		results.append("  t%d hand-ctrl=%.1f gun-hand=%.1f handpos-err=%.3f" % [k, rad_to_deg((-rh.global_transform.basis.z).angle_to(-rc.global_transform.basis.z)), rad_to_deg((-gun.global_transform.basis.z).angle_to(-rh.global_transform.basis.z)), rh.global_position.distance_to(rc.global_position)])
+	var dc: Vector3 = d.bones["chest"].global_position
+	await shot("10_cower", dc + Vector3(1.4, 0.3, 1.6), dc + Vector3(0, -0.2, 0))
+	check("dummy cowers when aimed at", d._fear > 0.5 and d.is_standing(), "fear=%.2f pelvis y=%.2f" % [d._fear, d.bones["pelvis"].global_position.y])
 	var aim_err := rad_to_deg((-gun.global_transform.basis.z).angle_to(-rc.global_transform.basis.z))
 	var gdist: float = (gun.global_transform * gun.GRIP_POS).distance_to(hold_pos)
 	check("gun follows hand", gdist < 0.05 and aim_err < 6.0, "grip dist=%.3f aim_err=%.1f°" % [gdist, aim_err])
@@ -154,8 +157,11 @@ func _run() -> void:
 	gun.set_bolt(1.0, 0.0)
 	gun.set_bolt(0.0, 0.0)
 	check("bolt locked, round chambered", gun.is_locked() and gun.chamber == gun.LIVE)
-	rc.global_transform = Transform3D(Basis.looking_at(target - hold_pos, Vector3.UP), hold_pos)
-	await frames(30)
+	# aim at where the chest is now (the dummy cowers while the gun points at it)
+	for k in 4:
+		target = d.bones["chest"].global_position
+		rc.global_transform = Transform3D(Basis.looking_at(target - hold_pos, Vector3.UP), hold_pos)
+		await frames(10)
 	var h0: float = d.health
 	rc.floats["trigger"] = 1.0
 	await frames(2)
@@ -207,6 +213,9 @@ func _run() -> void:
 
 	# punch test with the left hand
 	var d2: Node3D = dummies[1]
+	if d2.dead:   # a stray test bullet can kill it in slow (rendering) runs
+		d2 = preload("res://game/content/spawnables.gd").spawn("dummy", main, Transform3D(Basis(Vector3.UP, 0.4), Vector3(2.2, 0.0, -7.0)))
+		await frames(150)
 	var ch2: Vector3 = d2.bones["chest"].global_position
 	lc.floats["grip"] = 0.0
 	lc.global_transform = Transform3D(Basis(), ch2 + Vector3(0, 0, 0.6))
@@ -271,7 +280,7 @@ func _run() -> void:
 	await frames(5)
 	# head shot pops the head
 	var hd3: RigidBody3D = d3.bones["head"]
-	var sh2 := hd3.global_position + Vector3(0.0, 0.2, 3.0)
+	var sh2: Vector3 = hd3.global_position + (hd3.global_position - d3.bones["chest"].global_position).normalized() * 0.6
 	bal.fire(sh2, (hd3.global_position - sh2).normalized())
 	await frames(20)
 	check("head shot removes head + kills", d3.severed.has("head") and d3.dead, str(d3.severed.keys()))
@@ -372,13 +381,28 @@ func _run() -> void:
 	await frames(10)
 	rc2.floats["grip"] = 1.0
 	await frames(10)
-	var lim: float = rh2.visual.finger_limit[1]
-	check("fingers stop on a block", lim < 0.9 and rh2.held == null, "middle limit=%.2f held=%s" % [lim, rh2.held])
+	await shot("12_fingers_on_block", rh2.global_position + Vector3(0.25, 0.12, 0.05), rh2.global_position + Vector3(-0.03, 0, -0.08))
+	var lim: float = rh2.fingers.curl_amount(1)
+	check("fingers stop on a block", lim < 0.8 and rh2.held == null, "middle curl=%.2f held=%s" % [lim, rh2.held])
 	rc2.floats["grip"] = 0.0
 	await frames(5)
 	blk.queue_free()
-	await frames(5)
-	check("fingers open again", rh2.visual.finger_limit[1] >= 0.99, "limit=%.2f" % rh2.visual.finger_limit[1])
+	await frames(15)
+	check("fingers open again", absf(rh2.fingers.curl_amount(1)) < 0.1, "curl=%.2f" % rh2.fingers.curl_amount(1))
+	# press the open hand's fingers onto a slab from the palm side -> they bend backwards
+	var slab := StaticBody3D.new()
+	var scs := CollisionShape3D.new()
+	var sbs := BoxShape3D.new()
+	sbs.size = Vector3(0.036, 0.2, 0.2)
+	scs.shape = sbs
+	slab.add_child(scs)
+	main.add_child(slab)
+	slab.global_position = base + Vector3(0.0, 0.0, -0.17)
+	await frames(15)
+	var back: float = rh2.fingers.ang[1][0]
+	check("fingers bend back when pressed", back < -0.05, "middle base angle=%.2f" % back)
+	slab.queue_free()
+	await frames(10)
 
 	# ---- far grab: point at a crate 3 m away, squeeze, it flies into the hand
 	var crate := RigidBody3D.new()
@@ -406,7 +430,41 @@ func _run() -> void:
 			got = true
 			break
 	check("far grab pulls crate into hand", got, "dist=%.2f" % crate.global_position.distance_to(rh2.global_position))
-	rc2.floats["grip"] = 0.0
+	# throw it: swing the controller forward fast and let go mid-swing
+	var p0: Vector3 = rc2.global_position
+	for k in 8:
+		rc2.global_position = p0 + Vector3(0, 0.02 * k, -0.09 * k)
+		if k == 6:
+			rc2.floats["grip"] = 0.0
+		await frames(1)
+	await frames(2)
+	check("throw carries speed", crate.linear_velocity.length() > 3.5, "v=%.1f m/s" % crate.linear_velocity.length())
+	await frames(3)
+	# ---- grabbing a dummy's arm doesn't drop the whole dummy
+	var Sp := preload("res://game/content/spawnables.gd")
+	var d4: Node3D = Sp.spawn("dummy", main, Transform3D(Basis(), Vector3(-6.0, 0.0, 4.0)))
+	await frames(150)
+	var lc4: Node3D = player.left_ctrl
+	var lh4: RigidBody3D = player.left_hand
+	lh4.release()
+	lc4.floats["grip"] = 0.0
+	var hb: RigidBody3D = d4.bones["hand_l"]
+	lc4.global_transform = Transform3D(Basis(), hb.global_position + Vector3(0, 0, 0.03))
+	lh4.snap_to_controller()
+	await frames(2)
+	lc4.floats["grip"] = 1.0
+	await frames(3)
+	var got_arm: bool = lh4.held != null and lh4.held.has_meta("ragdoll_part")
+	var hp := hb.global_position
+	for k in 30:
+		lc4.global_position = hp + Vector3(-0.004 * k, 0.003 * k, 0.004 * k)
+		await frames(1)
+	await frames(60)
+	var c4: Vector3 = d4.bones["chest"].global_position
+	await shot("11_arm_grab", c4 + Vector3(-1.6, 0.3, 1.4), c4 + Vector3(0, -0.2, 0))
+	check("grabbed arm: dummy keeps standing", got_arm and d4.is_standing() and d4.bones["pelvis"].global_position.y > 0.8,
+		"held=%s standing=%s pelvis y=%.2f" % [lh4.held, d4.is_standing(), d4.bones["pelvis"].global_position.y])
+	lc4.floats["grip"] = 0.0
 	await frames(3)
 
 	print("\n==== SELFTEST ====")

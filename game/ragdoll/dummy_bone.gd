@@ -19,11 +19,11 @@ func on_bullet_hit(pos: Vector3, dir: Vector3, normal: Vector3, energy: float) -
 
 func on_hand_grab(_hand, _kind) -> void:
 	if is_instance_valid(dummy):
-		dummy.grabbed_count += 1
+		dummy.set_part_grabbed(part, true)
 
 func on_hand_release(_hand, _kind) -> void:
 	if is_instance_valid(dummy):
-		dummy.grabbed_count = maxi(0, dummy.grabbed_count - 1)
+		dummy.set_part_grabbed(part, false)
 
 func _on_body_entered(other: Node) -> void:
 	if not is_instance_valid(dummy):

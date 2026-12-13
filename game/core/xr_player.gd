@@ -25,6 +25,7 @@ var _fall_v := 0.0
 func setup(world: Node3D, p_xr_active: bool) -> void:
 	xr_active = p_xr_active
 	name = "Player"
+	add_to_group("player")
 	collision_layer = PhysicsHand.L_PLAYER
 	collision_mask = PhysicsHand.L_WORLD
 	var cs := CollisionShape3D.new()

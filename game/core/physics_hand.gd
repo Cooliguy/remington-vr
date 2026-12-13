@@ -5,6 +5,7 @@ extends RigidBody3D
 ## contact point (or special handling for gun grip / fore-end / bolt handle / rounds).
 
 const HandVisual := preload("res://game/core/hand_visual.gd")
+const FingerSim := preload("res://game/core/finger_sim.gd")
 
 const MAX_FORCE := 340.0          # N  — limits how fast heavy things can be moved
 const POS_GAIN := 32.0            # 1/s
@@ -56,7 +57,7 @@ var _extra_exception: PhysicsBody3D = null
 var _trig_down := false
 # far grab ("force pull")
 const FAR_RANGE := 5.0
-const FAR_RADIUS := 0.09
+const FAR_RADIUS := 0.13
 var _far_target: RigidBody3D = null
 var _far_point := Vector3.ZERO
 var _far_scan := 0
@@ -65,8 +66,8 @@ var _pulling: RigidBody3D = null
 var _pull_time := 0.0
 var _finger_frame := 0
 var _player_rid := RID()
-var _near_q: PhysicsShapeQueryParameters3D = null
-const FINGER_STEPS := 5
+var _vel_hist: Array[Vector3] = []   # recent controller velocities (for throwing)
+var fingers = null   # FingerSim
 
 signal grabbed(body: RigidBody3D, kind: String)
 signal released(body: RigidBody3D, kind: String)
@@ -138,6 +139,12 @@ func setup(ctrl: Node3D, p_side: float, player_body: PhysicsBody3D) -> void:
 		add_collision_exception_with(player_body)
 		_player_rid = player_body.get_rid()
 
+	var ex: Array[RID] = [get_rid()]
+	if _player_rid.is_valid():
+		ex.append(_player_rid)
+	fingers = FingerSim.new()
+	fingers.setup(self, visual, HAND_SCALE, ex)
+
 	_far_marker = MeshInstance3D.new()
 	var sm := SphereMesh.new()
 	sm.radius = 0.018
@@ -188,6 +195,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if _has_last:
 		ctrl_vel = (tgt.origin - _last_target.origin) / dt
 	_ctrl_vel = ctrl_vel
+	_vel_hist.append(ctrl_vel)
+	if _vel_hist.size() > 6:
+		_vel_hist.pop_front()
 	_last_target = tgt
 	_has_last = true
 
@@ -283,8 +293,7 @@ func _physics_process(delta: float) -> void:
 		tg = [idx, full, full, full, full * 0.9]
 	else:
 		tg = [trig, grip, grip, grip, maxf(grip, trig * 0.4) * 0.9]
-	_update_finger_limits(tg)
-	visual.set_curl(tg[0], tg[1], tg[4])
+	fingers.step(tg, delta)
 
 	if held and held_kind in ["body", "grip", "fore"]:
 		_drive_held(delta)
@@ -451,6 +460,8 @@ func release() -> void:
 			b.freeze = false
 			b.linear_velocity = linear_velocity
 			b.angular_velocity = angular_velocity
+		if kind in ["body", "grip", "fore"] and not b.freeze:
+			_apply_throw(b)
 		if b.has_method("on_hand_release"):
 			b.on_hand_release(self, kind)
 	_clear_held()
@@ -478,71 +489,6 @@ func palm_speed() -> float:
 
 ## For every finger with a curl target, find how far it can curl before a bone segment would go into
 ## something (world, props, ragdolls, the held object). Fingers wrap around whatever you hold.
-func _update_finger_limits(targets: Array) -> void:
-	var space := get_world_3d().direct_space_state
-	var ex: Array[RID] = [get_rid()]
-	if _player_rid.is_valid():
-		ex.append(_player_rid)
-	# cheap early-out: nothing solid near the hand -> fingers move freely
-	var any := false
-	for t in targets:
-		if t > 0.04:
-			any = true
-	if any:
-		if _near_q == null:
-			_near_q = PhysicsShapeQueryParameters3D.new()
-			var sp := SphereShape3D.new()
-			sp.radius = 0.16
-			_near_q.shape = sp
-			_near_q.collision_mask = L_WORLD | L_PROPS | L_RAGDOLL
-		_near_q.exclude = ex
-		_near_q.transform = Transform3D(Basis(), global_position)
-		any = not space.intersect_shape(_near_q, 1).is_empty()
-	if not any:
-		for i in 5:
-			visual.finger_limit[i] = 1.0
-		return
-	var q := PhysicsRayQueryParameters3D.new()
-	q.collision_mask = L_WORLD | L_PROPS | L_RAGDOLL
-	q.exclude = ex
-	for i in 5:
-		var t: float = targets[i]
-		var lim := 1.0
-		if t > 0.04:
-			# sweep the finger closed in steps; stop at the first pose that touches something
-			var prev := 0.0
-			for k in range(1, FINGER_STEPS + 1):
-				var c := t * float(k) / FINGER_STEPS
-				visual.set_finger(i, c)
-				if _finger_blocked(space, q, i):
-					var lo := prev
-					var hi := c
-					for it in 2:
-						var mid := (lo + hi) * 0.5
-						visual.set_finger(i, mid)
-						if _finger_blocked(space, q, i):
-							hi = mid
-						else:
-							lo = mid
-					lim = lo
-					break
-				prev = c
-		var old: float = visual.finger_limit[i]
-		visual.finger_limit[i] = lim if lim <= old else lerpf(old, lim, 0.5)
-		if visual.finger_limit[i] > 0.99:
-			visual.finger_limit[i] = 1.0
-
-func _finger_blocked(space: PhysicsDirectSpaceState3D, q: PhysicsRayQueryParameters3D, i: int) -> bool:
-	var chain: PackedVector3Array = visual.finger_chain(i)
-	var pad := 0.007 * HAND_SCALE
-	for k in chain.size() - 1:
-		var off: Vector3 = visual.finger_pad_dir(i, k) * pad
-		q.from = chain[k] + off
-		q.to = chain[k + 1] + off
-		if not space.intersect_ray(q).is_empty():
-			return true
-	return false
-
 # ---------------------------------------------------------------- far grab
 
 ## Point an open hand at something (up to 5 m): a blue dot marks it. Squeeze grip and it flies into
@@ -557,19 +503,20 @@ func _update_far_grab(delta: float) -> void:
 		if not is_instance_valid(_pulling) or _pulling.freeze or _pull_time <= 0.0:
 			_pulling = null
 			return
-		var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.015))
+		var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.03))
 		var to := palm - _pulling.global_position
 		var dist := to.length()
-		if dist < 0.4:
+		if dist < 0.45:
 			try_grab()
 			if held:
 				_pulling = null
 				return
-		var speed := clampf(dist * 5.0, 2.0, 9.0)
-		var desired := to / maxf(dist, 0.001) * speed + Vector3(0, 0.5, 0) * minf(dist, 1.0)
-		var k := 0.35 if _pulling.mass < 15.0 else 0.12
-		_pulling.linear_velocity = _pulling.linear_velocity.lerp(desired, k)
-		_pulling.angular_velocity *= 0.85
+		# last stretch: home in and slow down so it lands in the palm instead of smacking it
+		if dist < 0.7:
+			var want := to / maxf(dist, 0.001) * clampf(dist * 7.0, 1.2, 5.0)
+			var k := 0.45 if _pulling.mass < 15.0 else 0.15
+			_pulling.linear_velocity = _pulling.linear_velocity.lerp(want, k)
+			_pulling.angular_velocity *= 0.8
 		return
 	if _grip_down:
 		_set_far_target(null)
@@ -628,10 +575,39 @@ func _set_far_target(b: RigidBody3D) -> void:
 
 func _start_pull(b: RigidBody3D) -> void:
 	_pulling = b
-	_pull_time = 1.6
+	_pull_time = 2.0
 	_set_far_target(null)
 	var sfx := get_tree().get_first_node_in_group("sfx")
 	if sfx:
 		sfx.play("whoosh", b.global_position, -4.0)
-	# a gentle hop first so things lying flat lift off the floor
-	b.linear_velocity += Vector3(0, 2.2, 0)
+	# ballistic launch: arrive at the palm in T seconds on a gentle arc
+	var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.03))
+	var to := palm - b.global_position
+	var t := clampf(to.length() / 6.5, 0.35, 0.75)
+	var g := Vector3(0, -9.81 * b.gravity_scale, 0)
+	var v := (to - 0.5 * g * t * t) / t
+	if b.mass > 15.0:
+		v *= 0.6   # heavy things (dummy limbs) come slower and drag the rest along
+	b.linear_velocity = v
+	b.angular_velocity *= 0.3
+	_pull_time = t + 0.8
+
+## Throwing: use the peak of the last few controller velocities (the release frame is often already
+## slowing down) and keep the object's spin. Light things get a small boost.
+func _apply_throw(b: RigidBody3D) -> void:
+	if other_hand and other_hand.held == b:
+		return   # still held with the other hand
+	var best := Vector3.ZERO
+	var avg := Vector3.ZERO
+	for v in _vel_hist:
+		avg += v
+		if v.length() > best.length():
+			best = v
+	if not _vel_hist.is_empty():
+		avg /= _vel_hist.size()
+	var throw_v := avg.lerp(best, 0.5)
+	if throw_v.length() < 1.2:
+		return   # just letting go
+	var boost := 1.25 if b.mass < 3.0 else (1.1 if b.mass < 12.0 else 1.0)
+	b.linear_velocity = throw_v * boost
+	b.angular_velocity = angular_velocity * 0.6

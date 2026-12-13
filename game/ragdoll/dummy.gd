@@ -1,6 +1,8 @@
 extends Node3D
-## Human test dummy ragdoll (17 bodies). Stands up on its own (balance forces on pelvis and
-## torso) until it's shot, punched hard, grabbed or killed — then it goes limp.
+## Human test dummy, an active ragdoll (17 bodies). Balance forces keep it standing and every joint has
+## a "muscle" (PD torque) pulling it towards a pose: idle, cowering when you aim at it or wind up a
+## punch, flinching when hit, flailing when lifted, head tracking the player. A grabbed limb goes soft
+## but the rest of the body keeps its balance. Big hits stun it (floppy) and it gets back up.
 ## Dead = limp forever. Set `transform` before adding to the tree.
 
 const LP := preload("res://game/core/lowpoly.gd")
@@ -52,6 +54,13 @@ var _anchor := Vector3.ZERO
 var _ground_y := 0.0
 var _recover := 1.0
 var _blood_cd := 0.0
+var _soft := {}            # part -> grab count (grabbed limb + everything hanging off it goes soft)
+var _fear := 0.0           # 0 calm .. 1 cowering
+var _flinch := 0.0         # seconds of flinch left
+var _scared := 0.0         # seconds of "still scared" after a threat or hit
+var _flail_t := 0.0
+var _airborne := false
+var _drag_time := 0.0
 var _joints := {}          # child part -> {joint, parent, child, at_p (parent-local), at_c (child-local)}
 var severed := {}          # part -> true once cut off from the body
 var _rip_timer := {}       # part -> seconds of hard pulling
@@ -156,38 +165,65 @@ func _legs_intact() -> bool:
 	return true
 
 func is_standing() -> bool:
-	return not dead and stun <= 0.0 and grabbed_count == 0
+	return not dead and stun <= 0.0 and not _airborne
+
+## Called by a bone when a hand grabs / lets go of it.
+func set_part_grabbed(part: String, on: bool) -> void:
+	grabbed_count = maxi(0, grabbed_count + (1 if on else -1))
+	for p in _subtree(part):
+		_soft[p] = maxi(0, int(_soft.get(p, 0)) + (1 if on else -1))
+		if _soft[p] == 0:
+			_soft.erase(p)
+	if on:
+		_scared = maxf(_scared, 3.0)
+
+func _subtree(part: String) -> Array:
+	var out := [part]
+	for p in PARTS:
+		if p[5] == part:
+			out.append_array(_subtree(p[0]))
+	return out
 
 func _physics_process(delta: float) -> void:
 	_blood_cd = maxf(0.0, _blood_cd - delta)
 	if dead:
 		return
-	if grabbed_count > 0:
-		stun = maxf(stun, 0.8)
+	_update_mood(delta)
 	if not _legs_intact():
 		stun = maxf(stun, 0.5)
 	if stun > 0.0:
 		stun -= delta
 		_recover = 0.0
 		_anchor = bones["pelvis"].global_position
+		_muscles(0.12, delta)   # floppy, not dead
 		return
+	# lifted off the ground or dragged far: stop balancing and flail
+	var feet_up := true
+	for f in ["foot_l", "foot_r"]:
+		if not severed.has(f) and bones[f].global_position.y < _ground_y + 0.18:
+			feet_up = false
+	var dragged: bool = grabbed_count > 0 and (bones["pelvis"].global_position - Vector3(_anchor.x, bones["pelvis"].global_position.y, _anchor.z)).length() > 0.45
+	_airborne = grabbed_count > 0 and (feet_up or dragged)
+	if _airborne:
+		_drag_time += delta
+		_recover = 0.0
+		_anchor = bones["pelvis"].global_position
+		_muscles(0.7, delta)
+		return
+	_drag_time = 0.0
 	_recover = minf(1.0, _recover + delta * 0.6)
 	var pelvis: RigidBody3D = bones["pelvis"]
 	var pos := pelvis.global_position
 	_anchor = _anchor.lerp(Vector3(pos.x, 0, pos.z), delta * 0.8)
 	var g := 9.81
-	var target_y := _ground_y + STAND_HEIGHT
+	var target_y := _ground_y + STAND_HEIGHT - 0.1 * _fear
 	var fy := total_mass * g * 0.92 + total_mass * 40.0 * (target_y - pos.y) - total_mass * 9.0 * pelvis.linear_velocity.y
 	var fxz := Vector3(_anchor.x - pos.x, 0, _anchor.z - pos.z) * total_mass * 12.0 - Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z) * total_mass * 4.0
 	var f := (Vector3(0, fy, 0) + fxz) * _recover
 	pelvis.apply_central_force(f.limit_length(total_mass * g * 2.2))
 	_upright(pelvis, total_mass * 4.0 * _recover, delta)
-	_upright(bones["chest"], total_mass * 4.0 * _recover, delta)
-	_upright(bones["belly"], total_mass * 1.5 * _recover, delta)
-	_upright(bones["head"], 25.0 * _recover, delta)
-	for n in ["thigh_l", "thigh_r", "shin_l", "shin_r"]:
-		if not severed.has(n):
-			_upright(bones[n], 60.0 * _recover, delta)
+	_upright(bones["chest"], total_mass * 2.0 * _recover * (1.0 - 0.6 * _fear), delta)
+	_muscles(1.0, delta)
 
 ## Spring torque that turns a body's +Y towards world up, with inertia-scaled damping (stable).
 func _upright(b: RigidBody3D, k: float, delta: float) -> void:
@@ -203,6 +239,8 @@ func _upright(b: RigidBody3D, k: float, delta: float) -> void:
 func _damage(amount: float, stun_time: float) -> void:
 	if dead:
 		return
+	_flinch = 0.45
+	_scared = maxf(_scared, 4.0)
 	health -= amount
 	stun = maxf(stun, stun_time)
 	if health <= 0.0:
@@ -375,3 +413,154 @@ func _gibs(pos: Vector3, dir: Vector3, count: int) -> void:
 			var bl := get_tree().get_first_node_in_group("blood")
 			if bl and is_instance_valid(g) and g.linear_velocity.length() > 1.0:
 				bl.splat_at(g.global_position, Vector3.UP, null, randf_range(0.04, 0.08), true))
+
+
+# ------------------------------------------------------------------ muscles + mood
+
+## Target joint rotations (degrees, child relative to parent, dummy axes: X = pitch (+ bends the
+## part forward), Y = twist, Z = roll (+ swings a left limb inwards)). Missing parts = straight.
+const POSE_IDLE := {
+	"upper_arm_l": Vector3(-6, 0, -7), "upper_arm_r": Vector3(-6, 0, 7),
+	"lower_arm_l": Vector3(-14, 0, 0), "lower_arm_r": Vector3(-14, 0, 0),
+	"thigh_l": Vector3(-3, 0, 0), "thigh_r": Vector3(-3, 0, 0),
+	"shin_l": Vector3(4, 0, 0), "shin_r": Vector3(4, 0, 0),
+}
+const POSE_COWER := {
+	"belly": Vector3(12, 0, 0), "chest": Vector3(14, 0, 0), "neck": Vector3(15, 0, 0), "head": Vector3(18, 0, 0),
+	"upper_arm_l": Vector3(-68, 0, 30), "upper_arm_r": Vector3(-68, 0, -30),
+	"lower_arm_l": Vector3(-120, 0, 0), "lower_arm_r": Vector3(-120, 0, 0),
+	"hand_l": Vector3(-10, 0, 0), "hand_r": Vector3(-10, 0, 0),
+	"thigh_l": Vector3(-32, 0, -4), "thigh_r": Vector3(-32, 0, 4),
+	"shin_l": Vector3(48, 0, 0), "shin_r": Vector3(48, 0, 0),
+	"foot_l": Vector3(-16, 0, 0), "foot_r": Vector3(-16, 0, 0),
+}
+const MUSCLE_K := 260.0      # 1/s²  (stiffness, inertia-scaled)
+const MUSCLE_D := 26.0       # 1/s   (damping on relative spin)
+const SOFT := 0.08           # strength of a grabbed limb
+
+func _update_mood(delta: float) -> void:
+	_flinch = maxf(0.0, _flinch - delta)
+	_scared = maxf(0.0, _scared - delta)
+	var threat := _threat_level()
+	if threat > 0.5:
+		_scared = maxf(_scared, 1.5)
+	var want := 0.0
+	if not dead:
+		want = maxf(threat, 1.0 if _flinch > 0.0 else 0.0)
+		if _scared > 0.0:
+			want = maxf(want, 0.45)
+		if health < 40.0:
+			want = maxf(want, 0.6)
+	_fear = move_toward(_fear, want, delta * (6.0 if want > _fear else 1.5))
+
+## 0..1: a gun pointed at us, or a fist coming fast.
+func _threat_level() -> float:
+	var player = get_tree().get_first_node_in_group("player")
+	if player == null:
+		return 0.0
+	var chest: Vector3 = bones["chest"].global_position
+	var t := 0.0
+	for hand in [player.left_hand, player.right_hand]:
+		if hand == null:
+			continue
+		if hand.held_kind == "grip" and is_instance_valid(hand.held) and hand.held.has_method("muzzle_global"):
+			var mx: Transform3D = hand.held.muzzle_global()
+			var to := chest - mx.origin
+			var d := to.length()
+			if d < 30.0:
+				var ang := rad_to_deg((-mx.basis.z).angle_to(to))
+				if ang < 14.0:
+					t = maxf(t, 1.0 - ang / 28.0)
+		# punch wind-up / incoming fist
+		var hv: Vector3 = hand.linear_velocity
+		var to_c: Vector3 = chest + Vector3(0, 0.2, 0) - hand.global_position
+		if to_c.length() < 0.9 and hv.length() > 2.2 and hv.normalized().dot(to_c.normalized()) > 0.6:
+			t = maxf(t, 1.0)
+	return t
+
+func _muscles(strength: float, delta: float) -> void:
+	if dead:
+		return
+	_flail_t += delta
+	var player = get_tree().get_first_node_in_group("player")
+	for p in PARTS:
+		var part: String = p[0]
+		var parent_name: String = p[5]
+		if parent_name == "" or severed.has(part):
+			continue
+		var child: RigidBody3D = bones[part]
+		var parent: RigidBody3D = bones[parent_name]
+		var e: Vector3 = POSE_IDLE.get(part, Vector3.ZERO).lerp(POSE_COWER.get(part, Vector3.ZERO), _fear)
+		if _airborne:
+			# lifted / dragged: kick and wave
+			var ph := float(hash(part) % 100) * 0.1
+			if part.begins_with("upper_arm") or part.begins_with("thigh"):
+				e += Vector3(sin(_flail_t * 7.0 + ph) * 45.0, 0, cos(_flail_t * 5.0 + ph) * 25.0)
+			elif part.begins_with("lower_arm") or part.begins_with("shin"):
+				e += Vector3(sin(_flail_t * 9.0 + ph) * 35.0, 0, 0)
+		if part == "head" and player and _fear < 0.7 and stun <= 0.0:
+			e += _look_offset(player)
+		var k := strength
+		if _soft.has(part):
+			k *= SOFT
+		if k <= 0.001:
+			continue
+		var tgt: Basis = parent.global_transform.basis.orthonormalized() * Basis.from_euler(e * (PI / 180.0))
+		_pd(child, parent, tgt, k, delta)
+		_hold_weight(part, child, parent, k)
+
+## Yaw/pitch for the head towards the player's head (relative to the neck).
+func _look_offset(player) -> Vector3:
+	var neck: RigidBody3D = bones["neck"]
+	var head_pos: Vector3 = player.head_position() if player.has_method("head_position") else player.global_position + Vector3(0, 1.6, 0)
+	var local: Vector3 = neck.global_transform.basis.orthonormalized().inverse() * (head_pos - bones["head"].global_position)
+	var yaw := rad_to_deg(atan2(local.x, local.z))
+	var pitch := -rad_to_deg(atan2(local.y, Vector2(local.x, local.z).length()))
+	if absf(yaw) > 100.0:
+		return Vector3.ZERO
+	return Vector3(clampf(pitch, -30, 30), clampf(yaw, -65, 65), 0)
+
+func _pd(child: RigidBody3D, parent: RigidBody3D, tgt: Basis, k: float, delta: float) -> void:
+	var st := PhysicsServer3D.body_get_direct_state(child.get_rid())
+	if st == null:
+		return
+	var q_t := tgt.get_rotation_quaternion()
+	var q_c := child.global_transform.basis.get_rotation_quaternion()
+	var dq := (q_t * q_c.inverse()).normalized()
+	if dq.w < 0.0:
+		dq = -dq
+	var ang := 2.0 * acos(clampf(dq.w, -1.0, 1.0))
+	var axis := Vector3(dq.x, dq.y, dq.z)
+	var err := Vector3.ZERO
+	if axis.length() > 1e-6:
+		err = axis.normalized() * ang
+	var inv: Basis = st.inverse_inertia_tensor
+	var i_world := inv.inverse() if absf(inv.determinant()) > 1e-12 else Basis()
+	var rel_w := child.angular_velocity - parent.angular_velocity
+	var acc: Vector3 = err * MUSCLE_K * k - rel_w * MUSCLE_D * sqrt(k)
+	# never ask for more than the body could do in one step (keeps it stable at 72 Hz)
+	acc = acc.limit_length(900.0)
+	var tq: Vector3 = i_world * acc
+	child.apply_torque(tq)
+	parent.apply_torque(-tq * 0.5)
+
+## Muscles also carry the weight of everything hanging below the joint, so arms can be held up.
+func _hold_weight(part: String, child: RigidBody3D, parent: RigidBody3D, k: float) -> void:
+	if not _joints.has(part) or part in ["belly", "chest"]:
+		return
+	var j: Dictionary = _joints[part]
+	var pivot: Vector3 = child.to_global(j.at_c)
+	var m := 0.0
+	var com := Vector3.ZERO
+	for p in _subtree(part):
+		if severed.has(p) and p != part:
+			continue
+		var b: RigidBody3D = bones[p]
+		m += b.mass
+		com += b.global_position * b.mass
+	if m <= 0.0:
+		return
+	com /= m
+	var tq := (com - pivot).cross(Vector3(0, -9.81 * m, 0)) * -minf(k, 1.0) * 0.9
+	child.apply_torque(tq)
+	parent.apply_torque(-tq)

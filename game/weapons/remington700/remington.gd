@@ -156,6 +156,10 @@ func _add_grab_point(kind: String, shape: Shape3D, xf: Transform3D, priority: fl
 	add_child(a)
 	return a
 
+## Muzzle position, -Z = shot direction (dummies use this to see they're being aimed at).
+func muzzle_global() -> Transform3D:
+	return global_transform * Transform3D(Basis(), MUZZLE)
+
 func _build_flash() -> void:
 	_flash = MeshInstance3D.new()
 	var q := QuadMesh.new()

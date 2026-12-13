@@ -145,6 +145,32 @@ func set_finger(i: int, c: float) -> void:
 	for j in segs.size():
 		(segs[j] as Node3D).rotation = Vector3(-cc * (0.9 + j * 0.25) * (1.0 + i * 0.06), 0, 0)
 
+## Set one joint angle directly (rad, + = curl towards the palm, - = bent backwards).
+## Thumb joint 0 is its fixed base and ignores this.
+func set_segment(i: int, j: int, a: float) -> void:
+	if i == 4:
+		if j == 0:
+			_thumb[0].basis = _thumb_base_basis
+		else:
+			_thumb[j].rotation = Vector3(-a, 0, 0)
+		return
+	(_fingers[i][j] as Node3D).rotation = Vector3(-a, 0, 0)
+
+## Target joint angles for a curl amount (same shape as set_finger).
+func curl_angles(i: int, c: float) -> Array:
+	if i == 4:
+		var tc := c * CURL_MAX * 0.5
+		return [0.0, tc, tc]
+	var cc := c * CURL_MAX
+	return [cc * 0.9 * (1.0 + i * 0.06), cc * 1.15 * (1.0 + i * 0.06), cc * 1.4 * (1.0 + i * 0.06)]
+
+## Mid point of segment j and its tip (global), for collision checks.
+func segment_points(i: int, j: int) -> Array:
+	var nodes: Array = _thumb if i == 4 else _fingers[i]
+	var a: Vector3 = (nodes[j] as Node3D).global_position
+	var b: Vector3 = (nodes[j + 1] as Node3D).global_position if j + 1 < nodes.size() else (_tips[i] as Node3D).global_position
+	return [a, b]
+
 ## Knuckle -> joints -> tip, global positions, for finger i in its current pose.
 func finger_chain(i: int) -> PackedVector3Array:
 	var out := PackedVector3Array()
