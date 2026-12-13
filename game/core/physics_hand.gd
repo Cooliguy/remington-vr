@@ -52,6 +52,8 @@ var _pending_exceptions: Array = []   # [body, time_left]
 var _fade := 1.0
 var _extra_exception: PhysicsBody3D = null
 var _trig_down := false
+var _a_down := false
+var _b_down := false
 
 signal grabbed(body: RigidBody3D, kind: String)
 signal released(body: RigidBody3D, kind: String)
@@ -132,8 +134,10 @@ func _target_transform() -> Transform3D:
 	var t: Transform3D = controller.global_transform
 	if held_kind == "bolt" and is_instance_valid(held):
 		t.origin = held.bolt_knob_global()
-	elif held_kind == "attachment" and is_instance_valid(held):
+	elif held_kind == "part" and is_instance_valid(held):
 		t.origin = held.grab_global()
+	elif held_kind == "control" and is_instance_valid(held):
+		t.origin = held.control_grab_global(String(held_point.get_meta("control")))
 	return t
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
@@ -244,19 +248,35 @@ func _physics_process(delta: float) -> void:
 		if is_instance_valid(d):
 			var pull := (controller.global_transform.origin - global_position).length()
 			d.strain(held, pull, delta)
-	# trigger while holding an attachment = change its mode (zoom / laser / bipod)
+	# button edges
 	var trig_edge := not _trig_down and trig > 0.75
 	if trig > 0.75:
 		_trig_down = true
 	elif trig < 0.35:
 		_trig_down = false
-	if trig_edge and is_instance_valid(held) and held.has_meta("attachment") and held_kind != "grip":
+	var a_btn: bool = controller.is_button_pressed("ax_button")
+	var b_btn: bool = controller.is_button_pressed("by_button")
+	var a_edge := a_btn and not _a_down
+	var b_edge := b_btn and not _b_down
+	_a_down = a_btn
+	_b_down = b_btn
+	var is_part: bool = is_instance_valid(held) and held.has_meta("part")
+	# parts: trigger flips a rail lock lever, B/Y changes mode (zoom / laser / bipod)
+	if is_part and held_kind == "part" and trig_edge:
+		held.toggle_lock()
+	if is_part and held_kind != "grip" and b_edge:
 		held.cycle_mode()
-	if held_kind == "attachment" and is_instance_valid(held):
-		if held.drive_adjust(controller.global_transform.origin):
-			_pull_off_attachment()
+	if held_kind == "part" and is_instance_valid(held):
+		if held.drive_mounted(controller.global_transform):
+			_pull_off_part()
+	elif held_kind == "control" and is_instance_valid(held):
+		held.drive_control(String(held_point.get_meta("control")), controller.global_transform, self)
 	if held_kind == "grip" and is_instance_valid(held):
 		held.set_trigger(trig)
+		if a_edge and held.has_method("button_a"):
+			held.button_a()
+		if b_edge and held.has_method("button_b"):
+			held.button_b()
 	elif held_kind == "bolt" and is_instance_valid(held):
 		held.drive_bolt(controller.global_transform.origin)
 
@@ -292,6 +312,8 @@ func try_grab() -> void:
 	if best_area:
 		var gun: RigidBody3D = best_area.get_meta("owner")
 		var kind := String(best_area.get_meta("grab_point"))
+		if gun.has_method("before_grab"):
+			gun.before_grab(self, kind)
 		held = gun
 		held_kind = kind
 		held_point = best_area
@@ -308,11 +330,12 @@ func try_grab() -> void:
 				hold_curl = 0.72
 			"bolt":
 				hold_curl = 0.78
-			"attachment":
+			"part", "control":
 				hold_curl = 0.7
-				if is_instance_valid(gun.gun):
-					add_collision_exception_with(gun.gun)
-					_extra_exception = gun.gun
+				var body: PhysicsBody3D = gun.get_gun() if gun.has_method("get_gun") else gun
+				if is_instance_valid(body) and body != gun:
+					add_collision_exception_with(body)
+					_extra_exception = body
 		gun.on_hand_grab(self, kind)
 		grabbed.emit(gun, kind)
 		return
@@ -361,10 +384,28 @@ func try_grab() -> void:
 		best_body.on_hand_grab(self, held_kind)
 	grabbed.emit(best_body, held_kind)
 
-## Pulled an attached attachment off its rail: it becomes a normal held object.
-func _pull_off_attachment() -> void:
+## A loose part we're holding just snapped onto a mount: keep holding it, now working the mount.
+func switch_to_mounted(part: RigidBody3D) -> void:
+	if joint and is_instance_valid(joint):
+		joint.queue_free()
+	joint = null
+	held = part
+	held_kind = "part"
+	hold_curl = 0.7
+	call_deferred("_except_gun_of", part)
+
+func _except_gun_of(part: RigidBody3D) -> void:
+	if not is_instance_valid(part):
+		return
+	var body: PhysicsBody3D = part.get_gun()
+	if is_instance_valid(body) and body != part:
+		add_collision_exception_with(body)
+		_extra_exception = body
+
+## Pulled a mounted part off: it becomes a normal held object.
+func _pull_off_part() -> void:
 	var a := held
-	a.on_hand_release(self, "attachment")
+	a.on_hand_release(self, "part")
 	a.detach()
 	held_kind = "body"
 	hold_curl = 0.6
