@@ -75,6 +75,24 @@ func _environment() -> void:
 	env.ambient_light_color = Color(0.6, 0.62, 0.66)
 	env.ambient_light_energy = 0.85
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	# Something for metal to reflect: a soft "studio warehouse" sky (bright roof lamps, grey walls,
+	# darker floor). Background stays a flat colour; the sky is only used for reflections, and its
+	# tiny radiance map is built once at load (static), so it costs nothing per frame on Quest 1.
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(1.15, 1.12, 1.05)
+	sky_mat.sky_horizon_color = Color(0.55, 0.57, 0.6)
+	sky_mat.sky_curve = 0.12
+	sky_mat.ground_bottom_color = Color(0.16, 0.16, 0.17)
+	sky_mat.ground_horizon_color = Color(0.45, 0.46, 0.48)
+	sky_mat.ground_curve = 0.06
+	sky_mat.sun_angle_max = 30.0
+	sky_mat.energy_multiplier = 1.0
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	sky.process_mode = Sky.PROCESS_MODE_QUALITY
+	env.sky = sky
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	we.environment = env
 	add_child(we)
 

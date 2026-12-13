@@ -362,7 +362,7 @@ func _check_load() -> void:
 		if b.spent or b.caliber != "12ga" or b.held_by == null:
 			continue
 		var best := -1
-		var bd := 0.06
+		var bd := 0.075
 		for i in 2:
 			if chambers[i] != EMPTY:
 				continue
