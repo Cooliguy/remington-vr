@@ -387,8 +387,11 @@ func try_grab(skip_pouch := false) -> void:
 	if hm and not skip_pouch and hm.pouch_take(self, palm):
 		_grab_after_spawn()
 		return
+	# 0b) anything stored in a holster: grab it anywhere on its model, it comes out by its handle
+	var from_holster: RigidBody3D = hm.holstered_near(palm) if hm else null
+	var holster_area: Area3D = hm.grip_area_of(from_holster, self) if from_holster else null
 	# 1) special grab points (gun grip / fore-end / bolt handle / parts / controls)
-	var best_area: Area3D = _best_area(palm)
+	var best_area: Area3D = holster_area if holster_area else (null if from_holster else _best_area(palm))
 	if best_area:
 		var gun: RigidBody3D = best_area.get_meta("owner")
 		var kind := String(best_area.get_meta("grab_point"))
@@ -423,7 +426,7 @@ func try_grab(skip_pouch := false) -> void:
 		return
 
 	# 2) any dynamic body (props, rounds, ragdoll parts)
-	var best_body: RigidBody3D = _best_body(palm)
+	var best_body: RigidBody3D = from_holster if from_holster else _best_body(palm)
 	if best_body == null:
 		return
 	if hm:

@@ -84,9 +84,10 @@ func slot_xform(n: String, f: Dictionary = {}) -> Transform3D:
 	var z: Vector3   # item +Z (= backwards from the muzzle/blade)
 	var y: Vector3   # item +Y (= top of the gun)
 	if n.begins_with("back"):
-		# grip behind the hip-line, barrel crossing up past the shoulder
-		pos = head + Vector3(0, -0.62, 0) - fwd * 0.2 + right * side * 0.1
-		z = (Vector3.DOWN + right * side * 0.38).normalized()
+		# slung on the back of the shoulder: grip right behind the shoulder, stock up past it,
+		# barrel hanging down the back (reach over your shoulder and grab)
+		pos = head + Vector3(0, -0.3, 0) - fwd * 0.17 + right * side * 0.16
+		z = (Vector3.UP + right * side * 0.22 - fwd * 0.12).normalized()
 		y = -fwd
 	elif n.begins_with("chest"):
 		pos = head + Vector3(0, -0.36, 0) + fwd * 0.15 + right * side * 0.1
@@ -197,6 +198,42 @@ func _on_grabbed(b: RigidBody3D, kind: String, _hand: Node) -> void:
 	var item: Node = root_of(b)
 	if is_instance_valid(item) and item.is_in_group("guns"):
 		last_gun = String(item.get_meta("gun", ""))
+
+## Grab anywhere on a holstered item: the stored item whose model is closest to the palm (or null).
+func holstered_near(palm: Vector3, reach := 0.08) -> RigidBody3D:
+	var best: RigidBody3D = null
+	var bd := reach
+	for n in slots:
+		var it: RigidBody3D = slots[n].item
+		if not is_instance_valid(it):
+			continue
+		var d := slot_xform(n).origin.distance_to(palm)
+		for mi in it.find_children("*", "MeshInstance3D", true, false):
+			if not (mi as MeshInstance3D).visible or (mi as MeshInstance3D).mesh == null:
+				continue
+			var lp: Vector3 = (mi as MeshInstance3D).global_transform.affine_inverse() * palm
+			var bb: AABB = (mi as MeshInstance3D).get_aabb()
+			var cl := lp.clamp(bb.position, bb.end)
+			d = minf(d, (cl - lp).length())
+		if d < bd:
+			bd = d
+			best = it
+	return best
+
+## The item's own handle (grip) if it has one the hand may take.
+func grip_area_of(it: Node, hand: Node) -> Area3D:
+	var fallback: Area3D = null
+	for a in it.find_children("*", "Area3D", true, false):
+		if not a.has_meta("grab_point") or a.get_meta("owner", null) != it:
+			continue
+		var k := String(a.get_meta("grab_point"))
+		if not it.can_grab_point(k, hand):
+			continue
+		if k == "grip":
+			return a
+		if fallback == null:
+			fallback = a
+	return fallback
 
 # ------------------------------------------------------------------ ammo pouch
 

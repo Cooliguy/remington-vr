@@ -17,6 +17,8 @@ var spent := false
 var caliber := "3006"   # "3006" | "556" | "12ga"
 var held_by: Node = null
 var _landed := false
+var _age := 0.0
+const SPENT_LIFETIME := 15.0   # fired cases / hulls clean themselves up
 
 func _ready() -> void:
 	set_meta("round", true)
@@ -98,6 +100,14 @@ static func get_556_mesh() -> Mesh:
 			_round_mesh_556 = n.mesh
 		inst.free()
 	return _round_mesh_556
+
+func _physics_process(delta: float) -> void:
+	if not spent or held_by != null:
+		_age = 0.0
+		return
+	_age += delta
+	if _age > SPENT_LIFETIME:
+		queue_free()
 
 func on_hand_grab(hand, _kind) -> void:
 	held_by = hand

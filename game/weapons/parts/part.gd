@@ -39,6 +39,7 @@ var mode := 0
 var held_by: Node = null         # hand holding it loose
 var adjusting_hand: Node = null  # hand working it while mounted
 var no_attach_until := 0
+var _rearmed := true   # barrels: must be pulled 20 cm clear of the gun before the forgiving catch works again
 var rounds := 30                 # magazines
 var mounts := {}                 # when this part is itself a host (barrels)
 
@@ -373,9 +374,23 @@ static func mount_pose(m: Dictionary, p: float) -> Transform3D:
 ## Is this loose part lined up with the entry point of mount `m` on `h`?
 func _lines_up(h: Node3D, m: Dictionary) -> bool:
 	var entry: Transform3D = h.global_transform * mount_pose(m, 1.0)
+	var fwd_e: Vector3 = (-entry.basis.z).normalized()
+	if kind.begins_with("barrel"):
+		# barrels: forgiving - the rear end just has to be roughly on the bore line in front of the
+		# receiver (up to 15 cm out, 4.5 cm off-centre), pointing roughly the same way
+		var dv := global_position - entry.origin
+		if not _rearmed:
+			if dv.length() > 0.2:
+				_rearmed = true
+			return false
+		var along := dv.dot(fwd_e)
+		var lateral := (dv - fwd_e * along).length()
+		if along < -0.03 or along > 0.15 or lateral > 0.045:
+			return false
+		return (-global_transform.basis.z).normalized().dot(fwd_e) > 0.7
 	if global_position.distance_to(entry.origin) > 0.05:
 		return false
-	if (-global_transform.basis.z).normalized().dot((-entry.basis.z).normalized()) < 0.8:
+	if (-global_transform.basis.z).normalized().dot(fwd_e) < 0.8:
 		return false
 	if m.type != "thread" and global_transform.basis.y.normalized().dot(entry.basis.y.normalized()) < 0.55:
 		return false
@@ -446,6 +461,7 @@ func detach() -> void:
 	_apply_lever()
 	_grab.monitorable = false
 	no_attach_until = Time.get_ticks_msec() + 700
+	_rearmed = false
 	if h.has_method("on_mount_changed"):
 		h.on_mount_changed(old_mount)
 	_sfx("bolt_up", -8.0, 1.3)

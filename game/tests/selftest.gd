@@ -395,6 +395,7 @@ func _run() -> void:
 	await _shotgun_tests()
 	await _holster_tests()
 	await _spawngun_tests()
+	await _cleanup_tests()
 
 	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
@@ -716,6 +717,28 @@ func _m4_tests() -> void:
 		lc.global_position = t1 + fwd_w * 0.006 * (k + 1)
 		await frames(1)
 	check("M4: barrel comes off", m4.barrel() == null and lh.held == bar, "barrel=%s" % m4.barrel())
+	# easy refit: pull it well clear, then bring it back sloppily (10 cm out, 3 cm off-centre)
+	var t2: Vector3 = lc.global_position
+	for k in 10:
+		lc.global_position = t2 + fwd_w * 0.03 * (k + 1)
+		await frames(1)
+	await frames(50)
+	check("M4: pulled-off barrel doesn't snap straight back", m4.barrel() == null)
+	var entry_g: Vector3 = m4.upper.global_transform * bar.mount_pose(m4.upper.mounts["barrel"], 1.0).origin
+	var side_w: Vector3 = (m4.upper.global_transform.basis * Vector3(1, 0, 0)).normalized()
+	var off: Vector3 = lc.global_position - bar.global_position
+	var goal: Vector3 = entry_g + fwd_w * 0.1 + side_w * 0.03 + off
+	var t3: Vector3 = lc.global_position
+	for k in 20:
+		lc.global_position = t3.lerp(goal, (k + 1) / 20.0)
+		await frames(1)
+	await frames(5)
+	check("M4: sloppy barrel refit still catches", m4.barrel() == bar, "barrel=%s rear->entry=%.3f" % [m4.barrel(), bar.global_position.distance_to(entry_g)])
+	if m4.barrel() == bar:
+		lc.floats["grip"] = 0.0
+		await frames(3)
+		bar.detach()
+		await frames(2)
 	lc.floats["grip"] = 0.0
 	rc.floats["grip"] = 0.0
 	await frames(5)
@@ -976,8 +999,8 @@ func _holster_tests() -> void:
 	await frames(6)
 	check("HOL: M4 goes on the back (right shoulder)", m4.has_meta("holstered") and hm.slots["back_r"].item == m4, "meta=%s hand->slot=%.2f" % [m4.get_meta("holstered", ""), rh.global_position.distance_to(slot)])
 	await shot("21_back_holster", player.head_position() + Vector3(1.0, 0.1, 0.6), hm.slot_xform("back_r").origin)
-	# reach back over the shoulder and draw it
-	rc.global_position = hm.slot_xform("back_r").origin
+	# reach back and grab it anywhere (here: the barrel, 25 cm from the grip) -> it comes out by the grip
+	rc.global_position = m4.global_transform * Vector3(0, 0, -0.1)
 	rh.snap_to_controller()
 	await frames(4)
 	rc.floats["grip"] = 1.0
@@ -1099,3 +1122,14 @@ func _aim_spawngun(spg: Node3D, rc: Node3D, p: Vector3) -> void:
 		var ang := cur.angle_to(want)
 		rc.global_transform = Transform3D(Basis(ax.normalized(), ang * 0.8) * rc.global_transform.basis, rc.global_position)
 	await frames(2)
+
+# ======================================================================= cleanup
+func _cleanup_tests() -> void:
+	var r: RigidBody3D = preload("res://game/weapons/round.gd").new()
+	r.caliber = "12ga"
+	r.spent = true
+	main.add_child(r)
+	r.global_position = Vector3(0, 0.3, 1.5)
+	r._age = r.SPENT_LIFETIME - 0.2
+	await frames(30)
+	check("spent hulls despawn after a while", not is_instance_valid(r))
