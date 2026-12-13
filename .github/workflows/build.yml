@@ -1,0 +1,126 @@
+name: Build & publish patch
+
+# Every push to main builds a new patch (game.pck + manifest.json) and the APK, and publishes
+# them as a GitHub release. The game on the headset checks releases/latest on launch and
+# downloads the new game.pck automatically — no re-sideloading needed.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: "4.8"
+  GODOT_TAG: "4.8-stable"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Android SDK packages
+        run: sdkmanager "platform-tools" "build-tools;35.0.1" "platforms;android-35" "cmdline-tools;latest" > /dev/null
+
+      - name: Cache Godot
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_TAG }}
+
+      - name: Install Godot + export templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          cd ~/godot
+          curl -sSL --retry 5 -C - -o godot.zip https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_linux.x86_64.zip
+          unzip -q godot.zip && rm godot.zip
+          mv Godot_v${GODOT_TAG}_linux.x86_64 godot
+          curl -sSL --retry 5 -C - -o templates.tpz https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_export_templates.tpz
+          unzip -q -j templates.tpz "templates/android_*" "templates/version.txt" -d ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          rm templates.tpz
+          ls -la ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+
+      - name: Stamp version
+        run: |
+          V=${{ github.run_number }}
+          echo $V > boot/bundled_version.txt
+          echo $V > game/version.txt
+          sed -i "s/^version\/code=.*/version\/code=$V/; s/^version\/name=.*/version\/name=\"1.$V\"/" export_presets.cfg
+          echo "PATCH_VERSION=$V" >> $GITHUB_ENV
+
+      - name: Import project
+        run: |
+          ~/godot/godot --headless --path . --import || true
+          ~/godot/godot --headless --path . --import || true
+
+      - name: Self-test (desktop physics, no headset)
+        run: |
+          timeout 600 ~/godot/godot --headless --path . res://game/main.tscn -- --selftest 2>&1 | tee selftest.log | grep -E "^(PASS|FAIL|====)" || true
+          grep -q "==== 0 failed ====" selftest.log
+
+      - name: Keystore
+        # Uses a private key from repo secrets if you add them (ANDROID_KEYSTORE_B64 +
+        # ANDROID_KEYSTORE_PASS, alias "remingtonvr"); otherwise the standard debug key in
+        # android_signing/. Changing keys later means uninstalling the app once.
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/release.keystore
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/release.keystore" >> $GITHUB_ENV
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=remingtonvr" >> $GITHUB_ENV
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEYSTORE_PASS" >> $GITHUB_ENV
+          else
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$PWD/android_signing/debug.keystore" >> $GITHUB_ENV
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=androiddebugkey" >> $GITHUB_ENV
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=android" >> $GITHUB_ENV
+          fi
+
+      - name: Export patch (game.pck)
+        run: |
+          mkdir -p build
+          ~/godot/godot --headless --path . --export-pack "Patch" build/game.pck
+          test -s build/game.pck
+
+      - name: Export APK
+        run: |
+          ~/godot/godot --headless --path . --install-android-build-template --export-release "Quest" build/RemingtonVR.apk
+          test -s build/RemingtonVR.apk
+          ls -la build
+
+      - name: Manifest
+        run: |
+          SHA=$(sha256sum build/game.pck | cut -d' ' -f1)
+          cat > build/manifest.json <<EOF
+          {"version": ${PATCH_VERSION}, "sha256": "${SHA}", "pck_url": "https://github.com/${{ github.repository }}/releases/download/build-${PATCH_VERSION}/game.pck", "commit": "${{ github.sha }}"}
+          EOF
+          cat build/manifest.json
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MSG=$(git log -1 --pretty=%s)
+          gh release create "build-${PATCH_VERSION}" build/game.pck build/manifest.json build/RemingtonVR.apk \
+            --title "Patch ${PATCH_VERSION}" --notes "${MSG}" --latest

@@ -1,1 +1,63 @@
-# remington-vr
+# Remington VR
+
+Ragdoll playground for **Meta Quest 1** (works on Quest 2/3/Pro too) built in Godot 4.8:
+Beyond-Sandbox-style physics hands, ragdoll test dummies, blood physics and a fully manual
+Remington 700.
+
+## Install once, then it updates itself
+
+1. Download **RemingtonVR.apk** from the [latest release](https://github.com/Cooliguy/remington-vr/releases/latest).
+2. Sideload it once (SideQuest or `adb install RemingtonVR.apk`).
+3. Done. Every time the game starts it checks this repo's latest release and downloads the
+   newest patch (`game.pck`) by itself. The wrist menu shows which patch you're on.
+
+Only engine-level changes (new Godot version, Android permissions) need a new APK — that's rare
+and will be called out in the release notes.
+
+## Controls
+
+| | |
+|---|---|
+| Left stick | walk |
+| Right stick | snap turn |
+| Grip | grab (anything: rifle grip, fore-end, bolt handle, rounds, dummies by any limb, crates) |
+| Trigger | fire (while holding the pistol grip) |
+| Wrist menu | turn the back of your left hand towards your face, poke buttons with your right index finger |
+
+### Reloading the Remington 700
+1. Hold the pistol grip with one hand.
+2. With the other hand grab the **bolt handle**, lift it up, pull it back (spent case flies out).
+3. Grab loose rounds and push them into the open action, one by one (4 in the magazine + 1 in the chamber).
+4. Grab the bolt again: push it forward (feeds a round), push the handle down (locks).
+5. Pull the trigger. Repeat from 2.
+
+## How patching works
+
+- `boot/` is the only code inside the APK that never changes: it downloads
+  `releases/latest/download/manifest.json`, compares versions, downloads + SHA-256-verifies
+  `game.pck`, mounts it with `ProjectSettings.load_resource_pack`, then starts `game/main.tscn`.
+  Offline → uses the last downloaded patch.
+- `.github/workflows/build.yml` runs on every push to `main`: self-test → export `game.pck` →
+  export APK → publish release `build-N`.
+
+## Adding things
+
+Each gun / prop / ragdoll lives in its own folder under `game/` and gets one entry in
+`game/content/spawnables.gd` (and a wrist-menu button in `game/core/wrist_menu.gd`).
+Rules for patch-safe code: no `class_name` (use `preload`), no autoloads.
+
+## Signing
+
+The APK is signed with a standard Android debug key in `android_signing/`. To use a private
+key instead, add repo secrets `ANDROID_KEYSTORE_B64` (base64 keystore, alias `remingtonvr`) and
+`ANDROID_KEYSTORE_PASS`. Switching keys means uninstalling the app once.
+
+## Tests
+
+`godot --headless --path . res://game/main.tscn -- --selftest` drives fake controllers through
+grabbing, bolt cycling, loading, firing, punching and dragging and prints PASS/FAIL.
+
+## Tools
+
+- `tools/convert_remington.py` — Remington700.blend → glTF (needs `pip install bpy`)
+- `tools/gen_assets.py` — procedural blood/floor textures and sound effects

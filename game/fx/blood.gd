@@ -1,0 +1,247 @@
+extends Node3D
+## Blood: CPU-simulated droplets (gravity + drag, raycast collisions) drawn with a MultiMesh;
+## every droplet that lands leaves a splat that sticks to what it hit (moves with ragdolls);
+## wounds keep dripping for a while. clean() wipes everything.
+
+const SPLAT_TEX := [
+	preload("res://game/textures/blood_splat_0.png"),
+	preload("res://game/textures/blood_splat_1.png"),
+	preload("res://game/textures/blood_splat_2.png"),
+	preload("res://game/textures/blood_splat_3.png"),
+]
+const DROP_TEX := preload("res://game/textures/blood_drop.png")
+const HOLE_TEX := preload("res://game/textures/bullet_hole.png")
+
+const MAX_DROPS := 900
+const MAX_SPLATS := 500
+const GRAVITY := Vector3(0, -9.81, 0)
+const MASK := 1 | 2 | 4
+
+var _pos := PackedVector3Array()
+var _vel := PackedVector3Array()
+var _size := PackedFloat32Array()
+var _life := PackedFloat32Array()
+var _mm: MultiMesh
+var _mmi: MultiMeshInstance3D
+var _splats: Array[MeshInstance3D] = []
+var _splat_mats: Array[StandardMaterial3D] = []
+var _drop_mat: StandardMaterial3D
+var _hole_mat: StandardMaterial3D
+var _quad: QuadMesh
+var _wounds: Array = []   # [node3d, time_left, next_drip]
+var _splat_sound_cd := 0.0
+var _space: PhysicsDirectSpaceState3D
+
+func _ready() -> void:
+	add_to_group("blood")
+	_mm = MultiMesh.new()
+	_mm.transform_format = MultiMesh.TRANSFORM_3D
+	var drop_mesh := SphereMesh.new()
+	drop_mesh.radius = 0.5
+	drop_mesh.height = 1.0
+	drop_mesh.radial_segments = 6
+	drop_mesh.rings = 3
+	var dm := StandardMaterial3D.new()
+	dm.albedo_color = Color(0.45, 0.01, 0.02)
+	dm.roughness = 0.15
+	dm.metallic_specular = 0.8
+	drop_mesh.material = dm
+	_mm.mesh = drop_mesh
+	_mm.instance_count = MAX_DROPS
+	_mm.visible_instance_count = 0
+	_mmi = MultiMeshInstance3D.new()
+	_mmi.multimesh = _mm
+	_mmi.extra_cull_margin = 1000.0
+	add_child(_mmi)
+
+	_quad = QuadMesh.new()
+	_quad.size = Vector2.ONE
+	for t in SPLAT_TEX:
+		_splat_mats.append(_make_mat(t))
+	_drop_mat = _make_mat(DROP_TEX)
+	_hole_mat = _make_mat(HOLE_TEX)
+	_hole_mat.roughness = 0.9
+
+func _make_mat(tex: Texture2D) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness = 0.25
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.render_priority = 1
+	return m
+
+# ---------------------------------------------------------------- spawning
+
+## Spray of droplets. dir = main direction (normalised), spread 0..1.
+func spray(origin: Vector3, dir: Vector3, count: int, speed: float, spread := 0.35, size := 0.012) -> void:
+	for i in count:
+		if _pos.size() >= MAX_DROPS:
+			_kill(0)
+		var d := (dir + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * spread).normalized()
+		_pos.append(origin + d * 0.01)
+		_vel.append(d * speed * randf_range(0.45, 1.15))
+		_size.append(size * randf_range(0.5, 1.5))
+		_life.append(4.0)
+
+## Big splash in all directions (falls, punches, heavy impacts).
+func splash(origin: Vector3, intensity: float, up := Vector3.UP) -> void:
+	var n := int(clampf(intensity * 14.0, 6, 70))
+	spray(origin, up, n, 1.6 + intensity * 0.8, 0.95, 0.013)
+
+## Bullet entry/exit: blood out the back + some back-spatter.
+func bullet_wound(pos: Vector3, dir: Vector3, normal: Vector3, body: Node3D, exit := false) -> void:
+	if exit:
+		spray(pos, dir, 55, 6.5, 0.28, 0.012)
+		spray(pos, dir, 18, 3.0, 0.6, 0.02)
+	else:
+		spray(pos, normal * 0.6 - dir * 0.4, 14, 2.2, 0.5, 0.01)
+		spray(pos, dir, 20, 4.0, 0.3, 0.011)
+	splat_at(pos, normal, body, randf_range(0.03, 0.05), true)
+	if body:
+		var w := Node3D.new()
+		body.add_child(w)
+		w.global_position = pos + normal * 0.005
+		_wounds.append([w, randf_range(8.0, 16.0), randf_range(0.05, 0.3), normal])
+
+## Bullet hole on hard surfaces (+ small dust puff via dark droplets, no blood).
+func bullet_hole(pos: Vector3, normal: Vector3, body: Node3D) -> void:
+	var s := _new_splat(_hole_mat, randf_range(0.025, 0.035))
+	_attach(s, pos, normal, body)
+
+func splat_at(pos: Vector3, normal: Vector3, body: Node3D, size: float, big := false) -> void:
+	var mat: StandardMaterial3D = _splat_mats[randi() % _splat_mats.size()] if big or size > 0.04 else _drop_mat
+	var s := _new_splat(mat, size)
+	_attach(s, pos, normal, body)
+
+func clean() -> void:
+	for s in _splats:
+		if is_instance_valid(s):
+			s.queue_free()
+	_splats.clear()
+	for w in _wounds:
+		if is_instance_valid(w[0]):
+			w[0].queue_free()
+	_wounds.clear()
+	_pos.clear(); _vel.clear(); _size.clear(); _life.clear()
+	_mm.visible_instance_count = 0
+
+func drop_count() -> int:
+	return _pos.size()
+
+func splat_count() -> int:
+	return _splats.size()
+
+# ---------------------------------------------------------------- internals
+
+func _new_splat(mat: StandardMaterial3D, size: float) -> MeshInstance3D:
+	var s: MeshInstance3D
+	if _splats.size() >= MAX_SPLATS:
+		s = _splats.pop_front()
+		if not is_instance_valid(s):
+			s = MeshInstance3D.new()
+	else:
+		s = MeshInstance3D.new()
+	s.mesh = _quad
+	s.material_override = mat
+	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s.scale = Vector3.ONE * size
+	_splats.append(s)
+	return s
+
+func _attach(s: MeshInstance3D, pos: Vector3, normal: Vector3, body: Node3D) -> void:
+	var parent: Node = self
+	if body and is_instance_valid(body) and (body is RigidBody3D):
+		parent = body
+	if s.get_parent():
+		s.get_parent().remove_child(s)
+	parent.add_child(s)
+	var n := normal.normalized()
+	if n.length() < 0.5:
+		n = Vector3.UP
+	var up := Vector3.UP if absf(n.dot(Vector3.UP)) < 0.95 else Vector3.FORWARD
+	var b := Basis.looking_at(-n, up)   # quad faces +Z = n
+	b = b * Basis(Vector3.BACK, randf() * TAU)
+	var sc := s.scale
+	s.global_transform = Transform3D(b, pos + n * (0.002 + randf() * 0.002))
+	s.scale = sc
+
+func _kill(i: int) -> void:
+	var last := _pos.size() - 1
+	_pos[i] = _pos[last]; _vel[i] = _vel[last]; _size[i] = _size[last]; _life[i] = _life[last]
+	_pos.resize(last); _vel.resize(last); _size.resize(last); _life.resize(last)
+
+func _physics_process(delta: float) -> void:
+	_splat_sound_cd = maxf(0.0, _splat_sound_cd - delta)
+	_space = get_world_3d().direct_space_state
+	# wounds drip
+	for wi in range(_wounds.size() - 1, -1, -1):
+		var w = _wounds[wi]
+		if not is_instance_valid(w[0]):
+			_wounds.remove_at(wi)
+			continue
+		w[1] -= delta
+		w[2] -= delta
+		if w[2] <= 0.0:
+			w[2] = randf_range(0.12, 0.6) * (1.0 + (16.0 - w[1]) * 0.08)
+			var p: Vector3 = w[0].global_position
+			if _pos.size() < MAX_DROPS:
+				_pos.append(p)
+				var v := Vector3(randf_range(-0.15, 0.15), -0.2, randf_range(-0.15, 0.15))
+				var parent: Node = w[0].get_parent()
+				if parent is RigidBody3D:
+					v += parent.linear_velocity
+				_vel.append(v)
+				_size.append(randf_range(0.007, 0.012))
+				_life.append(4.0)
+		if w[1] <= 0.0:
+			w[0].queue_free()
+			_wounds.remove_at(wi)
+
+	var q := PhysicsRayQueryParameters3D.new()
+	q.collision_mask = MASK
+	q.collide_with_areas = false
+	var i := 0
+	while i < _pos.size():
+		var p := _pos[i]
+		var v := _vel[i] + GRAVITY * delta
+		v *= (1.0 - 0.15 * delta)
+		var np := p + v * delta
+		q.from = p
+		q.to = np
+		var hit := _space.intersect_ray(q)
+		if not hit.is_empty():
+			var col = hit.collider
+			if col and col.has_meta("is_hand"):
+				col = col  # blood sticks to hands too
+			var sz := _size[i] * randf_range(2.5, 5.0) * clampf(v.length() * 0.35, 0.6, 2.2)
+			splat_at(hit.position, hit.normal, col, sz, sz > 0.05)
+			if _splat_sound_cd <= 0.0 and v.length() > 3.0:
+				_splat_sound_cd = 0.12
+				var sfx := get_tree().get_first_node_in_group("sfx")
+				if sfx:
+					sfx.play("splat", hit.position, -14.0)
+			_kill(i)
+			continue
+		_life[i] -= delta
+		if _life[i] <= 0.0 or np.y < -20.0:
+			_kill(i)
+			continue
+		_pos[i] = np
+		_vel[i] = v
+		i += 1
+
+func _process(_d: float) -> void:
+	var n := _pos.size()
+	_mm.visible_instance_count = n
+	for k in n:
+		var v := _vel[k]
+		var s := _size[k]
+		var stretch := clampf(v.length() * 0.012 / maxf(s, 0.001), 1.0, 3.5)
+		var b: Basis
+		if v.length() > 0.05:
+			var up := Vector3.UP if absf(v.normalized().dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+			b = Basis.looking_at(v, up) * Basis.from_scale(Vector3(s, s, s * stretch))
+		else:
+			b = Basis.from_scale(Vector3(s, s, s))
+		_mm.set_instance_transform(k, Transform3D(b, _pos[k]))

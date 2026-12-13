@@ -1,0 +1,236 @@
+extends Node3D
+## Human test dummy ragdoll (17 bodies). Stands up on its own (balance forces on pelvis and
+## torso) until it's shot, punched hard, grabbed or killed — then it goes limp.
+## Dead = limp forever. Set `transform` before adding to the tree.
+
+const LP := preload("res://game/core/lowpoly.gd")
+const Bone := preload("res://game/ragdoll/dummy_bone.gd")
+
+const BODY_COL := Color(0.86, 0.71, 0.33)
+const JOINT_COL := Color(0.18, 0.18, 0.2)
+const MARK_COL := Color(0.1, 0.1, 0.11)
+const STAND_HEIGHT := 0.97
+
+# name, shape, size, centre, mass, parent, joint, joint pos, params
+# shape "box": size=Vector3; "cap": size=Vector2(radius, height)
+const PARTS := [
+	["pelvis", "box", Vector3(0.32, 0.18, 0.20), Vector3(0, 0.97, 0), 9.0, "", "", Vector3.ZERO, []],
+	["belly", "box", Vector3(0.29, 0.17, 0.18), Vector3(0, 1.145, 0), 6.0, "pelvis", "cone", Vector3(0, 1.06, 0), [25, 20]],
+	["chest", "box", Vector3(0.38, 0.26, 0.22), Vector3(0, 1.36, 0), 11.0, "belly", "cone", Vector3(0, 1.23, 0), [25, 20]],
+	["neck", "cap", Vector2(0.05, 0.12), Vector3(0, 1.53, 0), 1.2, "chest", "cone", Vector3(0, 1.49, 0), [30, 30]],
+	["head", "box", Vector3(0.19, 0.23, 0.22), Vector3(0, 1.695, 0.005), 4.5, "neck", "cone", Vector3(0, 1.58, 0), [35, 45]],
+	["upper_arm_l", "cap", Vector2(0.052, 0.29), Vector3(-0.245, 1.315, 0), 2.2, "chest", "cone", Vector3(-0.235, 1.46, 0), [80, 40]],
+	["lower_arm_l", "cap", Vector2(0.045, 0.26), Vector3(-0.25, 1.04, 0), 1.5, "upper_arm_l", "hinge", Vector3(-0.25, 1.17, 0), [0, 140]],
+	["hand_l", "box", Vector3(0.05, 0.11, 0.08), Vector3(-0.25, 0.855, 0), 0.5, "lower_arm_l", "cone", Vector3(-0.25, 0.91, 0), [40, 30]],
+	["upper_arm_r", "cap", Vector2(0.052, 0.29), Vector3(0.245, 1.315, 0), 2.2, "chest", "cone", Vector3(0.235, 1.46, 0), [80, 40]],
+	["lower_arm_r", "cap", Vector2(0.045, 0.26), Vector3(0.25, 1.04, 0), 1.5, "upper_arm_r", "hinge", Vector3(0.25, 1.17, 0), [0, 140]],
+	["hand_r", "box", Vector3(0.05, 0.11, 0.08), Vector3(0.25, 0.855, 0), 0.5, "lower_arm_r", "cone", Vector3(0.25, 0.91, 0), [40, 30]],
+	["thigh_l", "cap", Vector2(0.075, 0.42), Vector3(-0.10, 0.69, 0), 7.0, "pelvis", "cone", Vector3(-0.10, 0.90, 0), [55, 25]],
+	["shin_l", "cap", Vector2(0.058, 0.40), Vector3(-0.10, 0.28, 0), 4.0, "thigh_l", "hinge", Vector3(-0.10, 0.48, 0), [-140, 0]],
+	["foot_l", "box", Vector3(0.10, 0.08, 0.24), Vector3(-0.10, 0.04, 0.04), 1.2, "shin_l", "cone", Vector3(-0.10, 0.08, 0), [25, 10]],
+	["thigh_r", "cap", Vector2(0.075, 0.42), Vector3(0.10, 0.69, 0), 7.0, "pelvis", "cone", Vector3(0.10, 0.90, 0), [55, 25]],
+	["shin_r", "cap", Vector2(0.058, 0.40), Vector3(0.10, 0.28, 0), 4.0, "thigh_r", "hinge", Vector3(0.10, 0.48, 0), [-140, 0]],
+	["foot_r", "box", Vector3(0.10, 0.08, 0.24), Vector3(0.10, 0.04, 0.04), 1.2, "shin_r", "cone", Vector3(0.10, 0.08, 0), [25, 10]],
+]
+const DAMAGE := {"head": 130.0, "neck": 90.0, "chest": 70.0, "belly": 55.0, "pelvis": 50.0}
+const LIMB_DAMAGE := 22.0
+
+var bones := {}
+var health := 100.0
+var dead := false
+var stun := 0.0
+var grabbed_count := 0
+var total_mass := 0.0
+var _anchor := Vector3.ZERO
+var _ground_y := 0.0
+var _recover := 1.0
+var _blood_cd := 0.0
+
+signal died
+
+func _ready() -> void:
+	add_to_group("dummies")
+	var base := global_transform
+	_ground_y = base.origin.y
+	var mat := LP.material(0.7)
+	for p in PARTS:
+		var b := Bone.new()
+		b.name = p[0]
+		b.dummy = self
+		b.part = p[0]
+		b.mass = p[4]
+		total_mass += p[4]
+		b.collision_layer = 4
+		b.collision_mask = 1 | 2 | 4 | 8
+		b.continuous_cd = p[0] in ["hand_l", "hand_r", "neck", "head"]
+		b.linear_damp = 0.05
+		b.angular_damp = 0.6
+		b.set_meta("ragdoll_part", true)
+		b.set_meta("dummy_owner", self)
+		var pm := PhysicsMaterial.new()
+		pm.friction = 0.9
+		b.physics_material_override = pm
+		var cs := CollisionShape3D.new()
+		var mi := MeshInstance3D.new()
+		var st := LP.begin()
+		if p[1] == "box":
+			var bs := BoxShape3D.new()
+			bs.size = p[2]
+			cs.shape = bs
+			LP.block(st, Transform3D(), p[2], BODY_COL, 0.28)
+			if p[0] == "head":
+				# visor + ear pads
+				LP.block(st, Transform3D(Basis(), Vector3(0, 0.02, 0.105)), Vector3(0.15, 0.05, 0.02), MARK_COL, 0.4)
+				LP.block(st, Transform3D(Basis(), Vector3(0.1, 0.0, 0)), Vector3(0.02, 0.07, 0.07), JOINT_COL, 0.4)
+				LP.block(st, Transform3D(Basis(), Vector3(-0.1, 0.0, 0)), Vector3(0.02, 0.07, 0.07), JOINT_COL, 0.4)
+			elif p[0] == "chest":
+				LP.block(st, Transform3D(Basis(), Vector3(0, 0.03, 0.111)), Vector3(0.08, 0.08, 0.006), MARK_COL, 0.0)
+				LP.block(st, Transform3D(Basis(), Vector3(0, 0.03, 0.115)), Vector3(0.04, 0.04, 0.006), BODY_COL, 0.0)
+			elif p[0] == "pelvis":
+				LP.block(st, Transform3D(Basis(), Vector3(0, -0.02, 0)), Vector3(0.33, 0.06, 0.21), JOINT_COL, 0.3)
+		else:
+			var cap := CapsuleShape3D.new()
+			cap.radius = p[2].x
+			cap.height = p[2].y
+			cs.shape = cap
+			var h: float = p[2].y
+			var r: float = p[2].x
+			# vertical faceted limb: prism pointing down from the top
+			LP.prism(st, Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0, h * 0.5, 0)), 6, h, Vector2(r, r), Vector2(r * 0.85, r * 0.85), BODY_COL, PI / 6.0)
+			# joint ring at the top
+			LP.prism(st, Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0, h * 0.5 + 0.012, 0)), 6, 0.03, Vector2(r * 1.05, r * 1.05), Vector2(r * 1.05, r * 1.05), JOINT_COL, PI / 6.0)
+		mi.mesh = LP.finish(st, mat)
+		b.add_child(cs)
+		b.add_child(mi)
+		add_child(b)
+		b.global_transform = base * Transform3D(Basis(), p[3])
+		bones[p[0]] = b
+	# no self-collision inside one dummy (stable + cheap)
+	var list := bones.values()
+	for i in list.size():
+		for j in range(i + 1, list.size()):
+			list[i].add_collision_exception_with(list[j])
+	for p in PARTS:
+		if p[6] == "":
+			continue
+		_make_joint(bones[p[5]], bones[p[0]], p[6], base * p[7], p[8], base.basis)
+	_anchor = bones["pelvis"].global_position
+
+func _make_joint(a: RigidBody3D, b: RigidBody3D, kind: String, at: Vector3, params: Array, base_b: Basis) -> void:
+	var j: Joint3D
+	if kind == "hinge":
+		var h := HingeJoint3D.new()
+		h.set_flag(HingeJoint3D.FLAG_USE_LIMIT, true)
+		h.set_param(HingeJoint3D.PARAM_LIMIT_LOWER, deg_to_rad(params[0]))
+		h.set_param(HingeJoint3D.PARAM_LIMIT_UPPER, deg_to_rad(params[1]))
+		j = h
+		add_child(j)
+		# hinge axis (local Z) = dummy's side-to-side axis
+		j.global_transform = Transform3D(base_b * Basis(Vector3.UP, PI * 0.5), at)
+	else:
+		var c := ConeTwistJoint3D.new()
+		c.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, deg_to_rad(params[0]))
+		c.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, deg_to_rad(params[1]))
+		j = c
+		add_child(j)
+		# twist axis (local X) = along the limb (vertical in rest pose)
+		j.global_transform = Transform3D(base_b * Basis(Vector3.BACK, PI * 0.5), at)
+	j.node_a = j.get_path_to(a)
+	j.node_b = j.get_path_to(b)
+
+func is_standing() -> bool:
+	return not dead and stun <= 0.0 and grabbed_count == 0
+
+func _physics_process(delta: float) -> void:
+	_blood_cd = maxf(0.0, _blood_cd - delta)
+	if dead:
+		return
+	if grabbed_count > 0:
+		stun = maxf(stun, 0.8)
+	if stun > 0.0:
+		stun -= delta
+		_recover = 0.0
+		_anchor = bones["pelvis"].global_position
+		return
+	_recover = minf(1.0, _recover + delta * 0.6)
+	var pelvis: RigidBody3D = bones["pelvis"]
+	var pos := pelvis.global_position
+	_anchor = _anchor.lerp(Vector3(pos.x, 0, pos.z), delta * 0.8)
+	var g := 9.81
+	var target_y := _ground_y + STAND_HEIGHT
+	var fy := total_mass * g * 0.92 + total_mass * 40.0 * (target_y - pos.y) - total_mass * 9.0 * pelvis.linear_velocity.y
+	var fxz := Vector3(_anchor.x - pos.x, 0, _anchor.z - pos.z) * total_mass * 12.0 - Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z) * total_mass * 4.0
+	var f := (Vector3(0, fy, 0) + fxz) * _recover
+	pelvis.apply_central_force(f.limit_length(total_mass * g * 2.2))
+	_upright(pelvis, total_mass * 4.0 * _recover, delta)
+	_upright(bones["chest"], total_mass * 4.0 * _recover, delta)
+	_upright(bones["belly"], total_mass * 1.5 * _recover, delta)
+	_upright(bones["head"], 25.0 * _recover, delta)
+	for n in ["thigh_l", "thigh_r", "shin_l", "shin_r"]:
+		_upright(bones[n], 60.0 * _recover, delta)
+
+## Spring torque that turns a body's +Y towards world up, with inertia-scaled damping (stable).
+func _upright(b: RigidBody3D, k: float, delta: float) -> void:
+	var st := PhysicsServer3D.body_get_direct_state(b.get_rid())
+	if st == null:
+		return
+	var inv: Basis = st.inverse_inertia_tensor
+	var i_world := inv.inverse() if absf(inv.determinant()) > 1e-12 else Basis()
+	var up := b.global_transform.basis.y.normalized()
+	var tq := up.cross(Vector3.UP) * k + i_world * (-b.angular_velocity / delta * 0.35 * _recover)
+	b.apply_torque(tq)
+
+func _damage(amount: float, stun_time: float) -> void:
+	if dead:
+		return
+	health -= amount
+	stun = maxf(stun, stun_time)
+	if health <= 0.0:
+		dead = true
+		died.emit()
+
+func bullet_hit(bone: RigidBody3D, pos: Vector3, dir: Vector3, normal: Vector3, energy: float) -> void:
+	bone.apply_impulse(dir * 22.0 * energy, pos - bone.global_position)
+	var dmg: float = DAMAGE.get(bone.part, LIMB_DAMAGE) * energy
+	_damage(dmg, 2.5)
+	var blood := get_tree().get_first_node_in_group("blood")
+	if blood:
+		blood.bullet_wound(pos, dir, normal, bone, false)
+		if bone.part == "head" and energy > 0.5:
+			blood.spray(pos, dir, 60, 7.0, 0.45, 0.014)
+	var sfx := get_tree().get_first_node_in_group("sfx")
+	if sfx:
+		sfx.play("hit_flesh", pos, -2.0)
+
+func hand_hit(bone: RigidBody3D, hand: RigidBody3D, rel_speed: float) -> void:
+	if rel_speed < 2.0:
+		return
+	if "--selftest" in OS.get_cmdline_user_args():
+		print("[hand_hit] ", name, " ", bone.part, " v=%.1f t=%d" % [rel_speed, Engine.get_physics_frames()])
+	var sfx := get_tree().get_first_node_in_group("sfx")
+	if sfx:
+		sfx.play("punch", bone.global_position, -8.0 + minf(rel_speed, 8.0))
+	bone.apply_central_impulse(hand.linear_velocity * hand.mass * 0.6)
+	_damage((rel_speed - 2.0) * 4.0, 1.4 if rel_speed > 4.0 else 0.0)
+	if rel_speed > 3.5 and _blood_cd <= 0.0:
+		_blood_cd = 0.15
+		var blood := get_tree().get_first_node_in_group("blood")
+		if blood:
+			var n := (bone.global_position - hand.global_position).normalized()
+			blood.splash(bone.global_position, rel_speed * 0.5, n)
+
+func impact(bone: RigidBody3D, rel_speed: float) -> void:
+	var limit := 7.0 if bone.part.begins_with("hand") or bone.part.begins_with("foot") else 4.5
+	if rel_speed < limit:
+		return
+	if OS.is_debug_build() and "--selftest" in OS.get_cmdline_user_args():
+		print("[impact] ", name, " ", bone.part, " v=%.1f t=%d" % [rel_speed, Engine.get_physics_frames()])
+	_damage((rel_speed - 4.5) * 7.0, 1.5)
+	if _blood_cd <= 0.0:
+		_blood_cd = 0.2
+		var blood := get_tree().get_first_node_in_group("blood")
+		if blood:
+			blood.splash(bone.global_position, rel_speed * 0.4)
+		var sfx := get_tree().get_first_node_in_group("sfx")
+		if sfx:
+			sfx.play("hit_flesh", bone.global_position, -10.0 + minf(rel_speed, 10.0))

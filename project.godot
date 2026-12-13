@@ -1,0 +1,44 @@
+; Engine configuration file.
+
+config_version=5
+
+[application]
+
+config/name="Remington VR"
+config/description="Ragdoll playground with physics hands and a manual Remington 700."
+run/main_scene="res://boot/boot.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+
+[display]
+
+window/vsync/vsync_mode=0
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="props"
+3d_physics/layer_3="ragdoll"
+3d_physics/layer_4="hands"
+3d_physics/layer_5="player"
+3d_physics/layer_7="grab_points"
+3d_physics/layer_8="finger_tip"
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=72
+common/max_physics_steps_per_frame=4
+3d/default_gravity=9.81
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=2
+
+[xr]
+
+openxr/enabled=true
+openxr/foveation_level=0
+shaders/enabled=true
