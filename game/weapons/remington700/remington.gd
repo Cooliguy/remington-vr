@@ -308,8 +308,9 @@ func _apply_visuals() -> void:
 		_bolt_area.position = knob_local()
 	# chambered / top-of-magazine round
 	if chamber != EMPTY:
-		_round_vis.visible = slide < 0.1
-		_round_vis.transform = _round_rest
+		# press check: the extractor drags the chambered round/case back with the bolt
+		_round_vis.visible = true
+		_round_vis.transform = Transform3D(Basis(), Vector3(0, 0, slide * SLIDE_TRAVEL)) * _round_rest
 	elif mag > 0 and slide > 0.35:
 		_round_vis.visible = true
 		_round_vis.transform = Transform3D(Basis(), Vector3(0.0, -0.011, 0.012)) * _round_rest

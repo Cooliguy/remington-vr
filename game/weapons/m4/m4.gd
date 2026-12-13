@@ -64,6 +64,7 @@ var _flash_light: OmniLight3D
 var _flash_t := 0.0
 var _label: Label3D
 var _label_t := 0.0
+var _ch_round: MeshInstance3D   # the chambered round: rides on the bolt face (press check)
 var _control_refs := {}
 
 func _ready() -> void:
@@ -548,6 +549,24 @@ func _process(delta: float) -> void:
 		_label_t -= delta
 		if _label_t <= 0.0:
 			_label.visible = false
+	_update_chamber_round()
+
+## Press check: the extractor holds the chambered round on the bolt face, so easing the charging
+## handle back a little shows it in the ejection port (a full pull still throws it out).
+func _update_chamber_round() -> void:
+	if _ch_round == null:
+		_ch_round = MeshInstance3D.new()
+		_ch_round.mesh = RoundScript.get_556_mesh()
+		_ch_round.visible = false
+		add_child(_ch_round)
+	var c = bcg()
+	var want: Node = c if c != null else self
+	if _ch_round.get_parent() != want:
+		_ch_round.get_parent().remove_child(_ch_round)
+		want.add_child(_ch_round)
+	# BCG local = gun space - (0,0,0.12); bolt face at gun z 0.012, round is centred, tip -Z
+	_ch_round.position = Vector3(0, 0, 0.012 - 0.12 - 0.0285)
+	_ch_round.visible = c != null and chamber == LIVE
 
 func _apply_visuals() -> void:
 	upper.transform = Transform3D(Basis(Vector3.RIGHT, -hinge), PIVOT)

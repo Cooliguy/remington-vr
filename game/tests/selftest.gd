@@ -565,6 +565,28 @@ func _m4_tests() -> void:
 	lc.floats["grip"] = 0.0
 	await frames(20)
 	check("M4: charging chambers a round", m4.chamber == m4.LIVE and m4.mag().rounds == 29, "chamber=%d rounds=%d" % [m4.chamber, m4.mag().rounds])
+	# press check: ease the handle back a little -> the round shows, stays chambered on return
+	await frames(5)
+	var r_vis: MeshInstance3D = m4._ch_round
+	var pc0: Vector3 = m4.to_local(r_vis.global_position)
+	lc.global_transform = Transform3D(Basis(), ch.grab_global())
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	var c1: Vector3 = lc.global_position
+	for k in 5:
+		lc.global_position = c1 + bw * Vector3(0, 0, 0.008 * (k + 1))
+		await frames(1)
+	await frames(3)
+	var pc1: Vector3 = m4.to_local(r_vis.global_position)
+	check("M4: press check shows the round coming back", r_vis.visible and pc1.z - pc0.z > 0.01, "moved %.3f vis=%s" % [pc1.z - pc0.z, r_vis.visible])
+	for k in 5:
+		lc.global_position = c1 + bw * Vector3(0, 0, 0.008 * (4 - k))
+		await frames(1)
+	lc.floats["grip"] = 0.0
+	await frames(15)
+	check("M4: press check keeps it chambered", m4.chamber == m4.LIVE and m4.mag().rounds == 29, "chamber=%d rounds=%d" % [m4.chamber, m4.mag().rounds])
 	# semi
 	rc.floats["trigger"] = 1.0
 	await frames(3)
