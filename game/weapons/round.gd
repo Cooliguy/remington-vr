@@ -1,17 +1,23 @@
 extends RigidBody3D
-## A loose .30-06 cartridge (live) or an empty case (spent). Set `spent` before adding.
+## A loose cartridge (live) or an empty case (spent): .30-06 for the Remington, 5.56 for the M4.
+## Set `spent` and `caliber` before adding.
 
 const MODEL := preload("res://game/weapons/remington700/remington700.glb")
 const LENGTH := 0.0712
+const M4_MODEL := preload("res://game/weapons/m4/m4.glb")
+const LEN_556 := 0.057
 
 static var _round_mesh: Mesh = null
+static var _round_mesh_556: Mesh = null
 
 var spent := false
+var caliber := "3006"   # "3006" | "556"
 var held_by: Node = null
 var _landed := false
 
 func _ready() -> void:
 	set_meta("round", true)
+	set_meta("caliber", caliber)
 	add_to_group("rounds")
 	mass = 0.025
 	continuous_cd = true
@@ -21,21 +27,29 @@ func _ready() -> void:
 	angular_damp = 0.4
 	contact_monitor = true
 	max_contacts_reported = 1
+	var L := LEN_556 if caliber == "556" else LENGTH
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
-	cap.radius = 0.0062
-	cap.height = LENGTH * (0.78 if spent else 1.0)
+	cap.radius = 0.0049 if caliber == "556" else 0.0062
+	cap.height = L * (0.78 if spent else 1.0)
 	cs.shape = cap
 	cs.basis = Basis(Vector3.RIGHT, PI * 0.5)
 	add_child(cs)
 	var mi := MeshInstance3D.new()
-	mi.mesh = get_round_mesh()
-	# glTF round extends from z=0 forward to z=-0.0712 (tip). Centre it.
-	if spent:
-		mi.position = Vector3(0, 0, LENGTH * 0.39)
-		mi.scale = Vector3(1, 1, 0.78)
+	if caliber == "556":
+		mass = 0.012
+		mi.mesh = get_556_mesh()   # centred, tip towards -Z
+		if spent:
+			mi.position = Vector3(0, 0, L * 0.11)
+			mi.scale = Vector3(1, 1, 0.78)
 	else:
-		mi.position = Vector3(0, 0, LENGTH * 0.5)
+		mi.mesh = get_round_mesh()
+		# glTF round extends from z=0 forward to z=-0.0712 (tip). Centre it.
+		if spent:
+			mi.position = Vector3(0, 0, LENGTH * 0.39)
+			mi.scale = Vector3(1, 1, 0.78)
+		else:
+			mi.position = Vector3(0, 0, LENGTH * 0.5)
 	add_child(mi)
 	body_entered.connect(_on_body_entered)
 	if spent:
@@ -53,6 +67,15 @@ static func get_round_mesh() -> Mesh:
 					_round_mesh = c.mesh
 		inst.free()
 	return _round_mesh
+
+static func get_556_mesh() -> Mesh:
+	if _round_mesh_556 == null:
+		var inst := M4_MODEL.instantiate()
+		var n := inst.find_child("Round556", true, false)
+		if n is MeshInstance3D:
+			_round_mesh_556 = n.mesh
+		inst.free()
+	return _round_mesh_556
 
 func on_hand_grab(hand, _kind) -> void:
 	held_by = hand

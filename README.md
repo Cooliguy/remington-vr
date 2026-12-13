@@ -53,6 +53,21 @@ you lift or drag them. Big hits stun them (floppy) and they get back up.
 Rifle hits cut off arms, legs and heads at the joints; yank a limb hard to rip it off. Stumps show
 flesh and bone and spurt blood in pulses; headshots throw out chunks. CLEAN BLOOD removes blood and chunks.
 
+### M4
+Hold the pistol grip: trigger fires, **A** drops the mag, **B** switches SAFE / SEMI / AUTO. Pull the
+charging handle back and let go to chamber a round. Push loose 5.56 rounds into a loose mag's top to load it.
+Field strip in the real order: mag out, pull the rear takedown pin (left side), swing the upper open, slide
+the bolt carrier and then the charging handle out the back. Reassemble in reverse. Barrels (10.5", 14.5",
+20") screw off the receiver (one turn), flash hiders / suppressors screw onto the barrel (two turns,
+clockwise seen from the muzzle tightens). Optics slide onto the top rail, trigger flips the lock lever.
+
+### Knife
+It sits in the sheath on your chest. Thrust tip-first into a dummy to stab (it sticks; pull back to rip it
+out), swing edge-first fast to slash (fast slashes take off hands, forearms, feet and heads), throw it
+tip-first and it sticks. Let go of it near your chest and it slides back into the sheath.
+
+A small yellow dot shows what a squeeze of the grip would grab right now.
+
 ## How patching works
 
 - `boot/` is the only code inside the APK that never changes: it downloads

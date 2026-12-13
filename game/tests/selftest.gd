@@ -47,7 +47,7 @@ func _run() -> void:
 	check("2 dummies spawned", dummies.size() == 2)
 	var rounds := 0
 	for n in main.get_children():
-		if n.has_meta("round"):
+		if n.has_meta("round") and n.caliber == "3006":
 			rounds += 1
 	check("10 rounds on bench", rounds == 10, str(rounds))
 
@@ -75,12 +75,14 @@ func _run() -> void:
 	var target: Vector3 = d.bones["chest"].global_position
 	var hold_pos := Vector3(0.15, 1.4, -0.4)
 	rc.global_transform = Transform3D(Basis.looking_at(target - hold_pos, Vector3.UP), hold_pos)
+	gun.contact_monitor = true
+	gun.max_contacts_reported = 8
 	for k in 9:
 		await frames(10)
 		results.append("  t%d hand-ctrl=%.1f gun-hand=%.1f handpos-err=%.3f" % [k, rad_to_deg((-rh.global_transform.basis.z).angle_to(-rc.global_transform.basis.z)), rad_to_deg((-gun.global_transform.basis.z).angle_to(-rh.global_transform.basis.z)), rh.global_position.distance_to(rc.global_position)])
 	var dc: Vector3 = d.bones["chest"].global_position
 	await shot("10_cower", dc + Vector3(1.4, 0.3, 1.6), dc + Vector3(0, -0.2, 0))
-	check("dummy cowers when aimed at", d._fear > 0.5 and d.is_standing(), "fear=%.2f pelvis y=%.2f" % [d._fear, d.bones["pelvis"].global_position.y])
+	check("dummy stays calm when just aimed at", d._fear < 0.2 and d.is_standing(), "fear=%.2f" % d._fear)
 	var aim_err := rad_to_deg((-gun.global_transform.basis.z).angle_to(-rc.global_transform.basis.z))
 	var gdist: float = (gun.global_transform * gun.GRIP_POS).distance_to(hold_pos)
 	check("gun follows hand", gdist < 0.05 and aim_err < 6.0, "grip dist=%.3f aim_err=%.1f°" % [gdist, aim_err])
@@ -234,6 +236,7 @@ func _run() -> void:
 			break
 	results.append("  punch: hand at %s chest at %s" % [lh.global_position, d2.bones["chest"].global_position])
 	check("punch hurts dummy", d2.health < h2, "%.0f -> %.0f" % [h2, d2.health])
+	check("dummy cowers after getting hit", d2._fear > 0.5, "fear=%.2f" % d2._fear)
 
 	# grab dummy by the head and drag it
 	var hd: RigidBody3D = d2.bones["head"]
@@ -286,73 +289,109 @@ func _run() -> void:
 	check("head shot removes head + kills", d3.severed.has("head") and d3.dead, str(d3.severed.keys()))
 	check("gibs spawned", get_tree().get_nodes_in_group("gibs").size() > 0)
 
-	# ---------------- attachments
-	check("scope attached at start", gun.slot_item("top_rail") != null)
+	# ---------------- attachments (mount system: threads twist, rails slide + lock)
+	const PartScript := preload("res://game/weapons/parts/part.gd")
+	var scope0 = gun.mount_item("top_rail")
+	check("scope seated + locked at start", scope0 != null and scope0.is_seated() and scope0.locked)
 	var sup: RigidBody3D = null
-	for a in get_tree().get_nodes_in_group("attachments"):
-		if a.kind == "suppressor":
+	for a in get_tree().get_nodes_in_group("parts"):
+		if a.kind == "suppressor" and a.host == null:
 			sup = a
 	check("suppressor on bench", sup != null)
 	rc.floats["trigger"] = 0.0
 	rc.global_transform = Transform3D(Basis.looking_at(Vector3(0, 0, -1), Vector3.UP), Vector3(0.15, 1.3, -0.3))
 	await frames(60)
-	lc.global_transform = Transform3D(Basis(), sup.global_position + Vector3(0, 0.06, 0))
+	lc.global_transform = Transform3D(Basis(), sup.grab_global() + Vector3(0, 0.03, 0))
 	lh.snap_to_controller()
 	await frames(2)
 	lc.floats["grip"] = 1.0
 	await frames(3)
 	check("grab suppressor", lh.held == sup, str(lh.held))
-	var mz: Vector3 = gun.global_transform * gun.slot_position("muzzle")
-	lc.global_transform = Transform3D(gun.global_transform.basis, mz + gun.global_transform.basis * Vector3(0, 0, -0.06)) * lh._held_offset.affine_inverse()
-	for i in 60:
+	# bring it to the muzzle thread's entry point, lined up
+	var mz_m: Dictionary = gun.mounts["muzzle"]
+	for k in 40:
+		var entry: Transform3D = gun.global_transform * PartScript.mount_pose(mz_m, 1.0)
+		lc.global_transform = entry * lh._held_offset.affine_inverse()
 		await frames(1)
-		if gun.slot_item("muzzle") != null:
+		if sup.host != null:
 			break
-	check("suppressor snaps onto muzzle", gun.slot_item("muzzle") == sup and lh.held == null, "held=%s" % lh.held)
+	check("suppressor starts on the thread", sup.host == gun and lh.held_kind == "part" and sup.progress > 0.9, "host=%s kind=%s p=%.2f" % [sup.host, lh.held_kind, sup.progress])
+	# screw it in: twist the hand around the bore, 2 full turns
+	var axis_w: Vector3 = (gun.global_transform.basis * Vector3(0, 0, -1)).normalized()
+	var c0: Transform3D = lc.global_transform
+	for k in 64:
+		var r := Basis(axis_w, -TAU * 2.2 * float(k + 1) / 64.0)
+		lc.global_transform = Transform3D(r * c0.basis, c0.origin)
+		await frames(1)
+	check("twisting screws the suppressor on", sup.is_seated(), "progress=%.2f" % sup.progress)
 	lc.floats["grip"] = 0.0
-	await frames(3)
-	# adjust the scope: grab, slide back, zoom, pull off
-	var scope: RigidBody3D = gun.slot_item("top_rail")
-	var s0: float = scope.slide
+	await frames(5)
+	check("suppressor stays on", gun.mount_item("muzzle") == sup and sup.is_seated())
+	# scope: grab, trigger unlocks the lever, slide back along the rail, trigger locks, B zooms
+	var scope: RigidBody3D = scope0
 	lc.global_transform = Transform3D(Basis(), scope.grab_global())
 	lh.snap_to_controller()
 	await frames(2)
 	lc.floats["grip"] = 1.0
 	await frames(3)
-	check("grab attached scope", lh.held == scope and lh.held_kind == "attachment", "%s %s" % [lh.held, lh.held_kind])
-	lc.global_position = gun.global_transform * (gun.slot_position("top_rail") + Vector3(0, 0, 0.025))
-	await frames(5)
-	check("scope slides on rail", absf(scope.slide - 0.025) < 0.004, "%.3f -> %.3f" % [s0, scope.slide])
+	check("grab mounted scope", lh.held == scope and lh.held_kind == "part", "%s %s" % [lh.held, lh.held_kind])
 	lc.floats["trigger"] = 1.0
 	await frames(2)
 	lc.floats["trigger"] = 0.0
 	await frames(2)
-	check("trigger cycles zoom", scope.mode == 1, "mode=%d" % scope.mode)
-	lc.global_position = gun.global_transform * (gun.slot_position("top_rail") + Vector3(0, 0.25, 0))
-	await frames(5)
-	check("pulling takes scope off", gun.slot_item("top_rail") == null and lh.held == scope and lh.held_kind == "body", "slot=%s held=%s kind=%s scope.gun=%s" % [gun.slot_item("top_rail"), lh.held, lh.held_kind, scope.gun])
+	check("trigger unlocks rail lever", not scope.locked)
+	var p0s: float = scope.progress
+	var back_w: Vector3 = gun.global_transform.basis * Vector3(0, 0, 1)
+	var g0: Vector3 = lc.global_position
+	for k in 10:
+		lc.global_position = g0 + back_w * 0.003 * (k + 1)
+		await frames(1)
+	check("scope slides along the rail", scope.progress > p0s + 0.2, "%.2f -> %.2f" % [p0s, scope.progress])
+	lc.floats["trigger"] = 1.0
+	await frames(2)
+	lc.floats["trigger"] = 0.0
+	await frames(2)
+	check("trigger locks it again", scope.locked)
+	lc.buttons["by_button"] = true
+	await frames(2)
+	lc.buttons["by_button"] = false
+	await frames(2)
+	check("B cycles zoom", scope.mode == 1, "mode=%d" % scope.mode)
+	# unlock and slide it off the back end
+	lc.floats["trigger"] = 1.0
+	await frames(2)
+	lc.floats["trigger"] = 0.0
+	await frames(2)
+	var g1: Vector3 = lc.global_position
+	for k in 30:
+		lc.global_position = g1 + back_w * 0.006 * (k + 1)
+		await frames(1)
+	check("slid off the rail = loose in hand", gun.mount_item("top_rail") == null and lh.held == scope and lh.held_kind == "body",
+		"mount=%s held=%s kind=%s" % [gun.mount_item("top_rail"), lh.held, lh.held_kind])
 	lc.floats["grip"] = 0.0
 	await frames(3)
 
 	if not shots_dir.is_empty():
 		var Sp2 := preload("res://game/content/spawnables.gd")
-		var bp = Sp2.spawn("bipod", main, gun.global_transform)
-		gun.attach(bp, "under", 0.0)
-		bp.cycle_mode()
-		var lz = Sp2.spawn("laser", main, gun.global_transform)
-		gun.attach(lz, "side", 0.0)
-		lz.cycle_mode()
-		gun.attach(scope, "top_rail", 0.0)
+		Sp2.spawn("bipod", main, gun.global_transform).seat_on(gun, "under")
+		gun.mount_item("under").cycle_mode()
+		Sp2.spawn("laser", main, gun.global_transform).seat_on(gun, "side")
+		gun.mount_item("side").cycle_mode()
+		scope.seat_on(gun, "top_rail")
 		await frames(40)
 		var gp: Vector3 = gun.global_position
 		var gb: Basis = gun.global_transform.basis
 		await shot("08_attachments", gp + gb * Vector3(0.55, 0.12, -0.05), gp + gb * Vector3(0, 0, -0.15))
 		await shot("09_laser", gp + gb * Vector3(-0.3, 0.3, 0.6), gp + gb * Vector3(0, 0, -3.0))
 
+	await _m4_tests()
+	await _knife_tests()
+
+	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
 	main.menu_action("spawn_rounds")
 	await frames(10)
-	check("menu spawn dummy", get_tree().get_nodes_in_group("dummies").size() == 4)
+	check("menu spawn dummy", get_tree().get_nodes_in_group("dummies").size() == nd + 1)
 	main.menu_action("spawn_attachments")
 	await frames(10)
 	main.menu_action("clean")
@@ -472,3 +511,253 @@ func _run() -> void:
 		print(r)
 	print("==== %d failed ====" % failed)
 	get_tree().quit(1 if failed > 0 else 0)
+
+# ======================================================================= M4
+func _m4_tests() -> void:
+	var m4: RigidBody3D = null
+	for g in get_tree().get_nodes_in_group("guns"):
+		if g.get_meta("gun", "") == "m4":
+			m4 = g
+	check("M4 on its bench", m4 != null)
+	if m4 == null:
+		return
+	var mp: Vector3 = m4.global_position
+	await shot("13_m4_bench", mp + Vector3(0.35, 0.35, 0.75), mp + Vector3(-0.1, -0.05, 0.1))
+	check("M4 assembled", m4.barrel() != null and m4.bcg() != null and m4.charging_handle() != null and m4.mag_latched() and m4.barrel().muzzle_item() != null,
+		"barrel=%s bcg=%s ch=%s mag=%s" % [m4.barrel(), m4.bcg(), m4.charging_handle(), m4.mag()])
+	var rc: Node3D = player.right_ctrl
+	var lc: Node3D = player.left_ctrl
+	var rh: RigidBody3D = player.right_hand
+	var lh: RigidBody3D = player.left_hand
+	rh.release(); lh.release()
+	rc.floats["grip"] = 0.0; lc.floats["grip"] = 0.0; rc.floats["trigger"] = 0.0
+	await frames(5)
+	rc.global_transform = m4.global_transform * m4.grip_local()
+	rh.snap_to_controller()
+	await frames(3)
+	rc.floats["grip"] = 1.0
+	await frames(3)
+	check("M4: grab pistol grip", rh.held == m4 and rh.held_kind == "grip", "%s %s" % [rh.held, rh.held_kind])
+	# hold it level, pointing at the north wall
+	var hold := Vector3(2.0, 1.35, -0.2)
+	rc.global_transform = Transform3D(Basis.looking_at(Vector3(0, 0, -1), Vector3.UP), hold)
+	await frames(60)
+	var bw: Basis = m4.global_transform.basis
+	# charge: pull the charging handle back and let it go
+	var ch = m4.charging_handle()
+	lc.global_transform = Transform3D(Basis(), ch.grab_global())
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	check("M4: grab charging handle", lh.held == ch and lh.held_kind == "part", "%s %s" % [lh.held, lh.held_kind])
+	var c0: Vector3 = lc.global_position
+	for k in 12:
+		lc.global_position = c0 + bw * Vector3(0, 0, 0.008 * (k + 1))
+		await frames(1)
+	lc.floats["grip"] = 0.0
+	await frames(20)
+	check("M4: charging chambers a round", m4.chamber == m4.LIVE and m4.mag().rounds == 29, "chamber=%d rounds=%d" % [m4.chamber, m4.mag().rounds])
+	# semi
+	rc.floats["trigger"] = 1.0
+	await frames(3)
+	rc.floats["trigger"] = 0.0
+	await frames(10)
+	check("M4: semi fires one and feeds the next", m4.chamber == m4.LIVE and m4.mag().rounds == 28, "rounds=%d" % m4.mag().rounds)
+	# auto
+	rc.buttons["by_button"] = true
+	await frames(2)
+	rc.buttons["by_button"] = false
+	check("M4: B = selector to AUTO", m4.selector == 2)
+	rc.floats["trigger"] = 1.0
+	await frames(30)
+	rc.floats["trigger"] = 0.0
+	await frames(5)
+	check("M4: auto fire", m4.mag().rounds <= 24, "rounds=%d" % m4.mag().rounds)
+	# mag release
+	var old_mag = m4.mag()
+	rc.buttons["ax_button"] = true
+	await frames(2)
+	rc.buttons["ax_button"] = false
+	for k in 60:
+		await frames(1)
+		if m4.mag() == null:
+			break
+	check("M4: A drops the mag", m4.mag() == null and old_mag.host == null)
+	# ---- field strip: rear pin out, upper open, bolt carrier out
+	lc.global_position = m4.control_grab_global("rear_pin")
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	check("M4: grab rear takedown pin", lh.held_kind == "control", lh.held_kind)
+	var p0: Vector3 = lc.global_position
+	for k in 8:
+		lc.global_position = p0 + m4.global_transform.basis * Vector3(-0.003 * (k + 1), 0, 0)
+		await frames(1)
+	check("M4: pin pulled", m4.pin_out > 0.95, "%.2f" % m4.pin_out)
+	lc.floats["grip"] = 0.0
+	await frames(3)
+	lc.global_position = m4.control_grab_global("upper")
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	var u0: Vector3 = lc.global_position
+	for k in 12:
+		lc.global_position = u0 + m4.global_transform.basis * Vector3(0, 0.008 * (k + 1), 0.0)
+		await frames(1)
+	var op: Vector3 = m4.global_position
+	var ob: Basis = m4.global_transform.basis
+	await shot("14_m4_open", op + ob * Vector3(0.45, 0.2, 0.25), op + ob * Vector3(0, 0, 0.05))
+	check("M4: upper swings open", m4.hinge > 0.4, "hinge=%.2f" % m4.hinge)
+	lc.floats["grip"] = 0.0
+	await frames(3)
+	var bcg = m4.bcg()
+	lc.global_position = bcg.grab_global()
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	check("M4: grab bolt carrier", lh.held == bcg and lh.held_kind == "part", "%s %s" % [lh.held, lh.held_kind])
+	var axis_back: Vector3 = (m4.upper.global_transform.basis * Vector3(0, 0, 1)).normalized()
+	var b0: Vector3 = lc.global_position
+	for k in 30:
+		lc.global_position = b0 + axis_back * 0.009 * (k + 1)
+		await frames(1)
+	check("M4: bolt carrier slides out", m4.bcg() == null and lh.held == bcg, "bcg=%s held=%s" % [m4.bcg(), lh.held])
+	# ---- put it back: line it up with the slot, push it in
+	const PartScript := preload("res://game/weapons/parts/part.gd")
+	var sm: Dictionary = m4.upper.mounts["bcg"]
+	for k in 40:
+		var entry: Transform3D = m4.upper.global_transform * PartScript.mount_pose(sm, 1.0)
+		lc.global_transform = entry * lh._held_offset.affine_inverse()
+		await frames(1)
+		if bcg.host != null:
+			break
+	var i0: Vector3 = lc.global_position
+	for k in 30:
+		lc.global_position = i0 - axis_back * 0.009 * (k + 1)
+		await frames(1)
+	check("M4: bolt carrier goes back in", m4.bcg() == bcg and bcg.is_seated(), "host=%s p=%.2f" % [bcg.host, bcg.progress])
+	lc.floats["grip"] = 0.0
+	await frames(3)
+	# close the upper + push the pin in
+	lc.global_position = m4.control_grab_global("upper")
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	var u1: Vector3 = lc.global_position
+	for k in 14:
+		lc.global_position = u1 - m4.global_transform.basis * Vector3(0, 0.008 * (k + 1), 0.0)
+		await frames(1)
+	lc.floats["grip"] = 0.0
+	await frames(3)
+	lc.global_position = m4.control_grab_global("rear_pin")
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	var r0: Vector3 = lc.global_position
+	for k in 8:
+		lc.global_position = r0 + m4.global_transform.basis * Vector3(0.003 * (k + 1), 0, 0)
+		await frames(1)
+	lc.floats["grip"] = 0.0
+	await frames(3)
+	check("M4: closed up again", m4.is_closed(), "hinge=%.2f pin=%.2f" % [m4.hinge, m4.pin_out])
+	# ---- unscrew the barrel (one turn the other way), pull it off
+	var bar = m4.barrel()
+	lc.global_transform = Transform3D(Basis(), bar.grab_global())
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	check("M4: grab barrel", lh.held == bar and lh.held_kind == "part", "%s %s" % [lh.held, lh.held_kind])
+	var fwd_w: Vector3 = (m4.upper.global_transform.basis * Vector3(0, 0, -1)).normalized()
+	var t0: Transform3D = lc.global_transform
+	for k in 40:
+		lc.global_transform = Transform3D(Basis(fwd_w, TAU * 1.2 * float(k + 1) / 40.0) * t0.basis, t0.origin)
+		await frames(1)
+	check("M4: barrel unscrewed", bar.progress > 0.99, "p=%.2f" % bar.progress)
+	var t1: Vector3 = lc.global_position
+	for k in 12:
+		lc.global_position = t1 + fwd_w * 0.006 * (k + 1)
+		await frames(1)
+	check("M4: barrel comes off", m4.barrel() == null and lh.held == bar, "barrel=%s" % m4.barrel())
+	lc.floats["grip"] = 0.0
+	rc.floats["grip"] = 0.0
+	await frames(5)
+	# swap in the 20" barrel (API) -> muzzle moves forward
+	var b20 = preload("res://game/content/spawnables.gd").spawn("barrel_20", main, m4.global_transform)
+	b20.seat_on(m4.upper, "barrel")
+	m4.on_mount_changed("barrel")
+	check("M4: 20-inch barrel fitted", m4.barrel() == b20 and m4.muzzle_local_upper().z < -0.5, "muzzle z=%.2f" % m4.muzzle_local_upper().z)
+
+# ======================================================================= knife
+func _knife_tests() -> void:
+	var sh = main.sheath
+	check("knife starts in the chest sheath", sh != null and sh.knife != null)
+	if sh == null or sh.knife == null:
+		return
+	var knife: RigidBody3D = sh.knife
+	var rc: Node3D = player.right_ctrl
+	var rh: RigidBody3D = player.right_hand
+	rh.release()
+	rc.floats["grip"] = 0.0
+	await frames(3)
+	rc.global_transform = knife.global_transform * knife.grip_local()
+	rh.snap_to_controller()
+	await frames(3)
+	rc.floats["grip"] = 1.0
+	await frames(3)
+	check("draw knife from sheath", rh.held == knife and knife.sheath == null and sh.knife == null, "held=%s" % rh.held)
+	# stab a fresh dummy in the chest
+	var d: Node3D = preload("res://game/content/spawnables.gd").spawn("dummy", main, Transform3D(Basis(), Vector3(6.0, 0.0, -2.0)))
+	await frames(150)
+	var chest: Vector3 = d.bones["chest"].global_position
+	var start := chest + Vector3(0, 0, 0.55)
+	rc.global_transform = Transform3D(Basis.looking_at(Vector3(0, 0, -1), Vector3.UP), start)
+	rh.snap_to_controller()
+	await frames(20)
+	var h0: float = d.health
+	for k in 14:
+		rc.global_position = start + Vector3(0, 0, -0.04 * (k + 1))
+		await frames(1)
+		if knife.stuck_in != null:
+			break
+	await frames(3)
+	await shot("15_stab", chest + Vector3(0.6, 0.25, 0.7), chest)
+	check("stab sticks the knife in", knife.stuck_in != null and knife.stuck_in.has_meta("ragdoll_part") and d.health < h0, "stuck=%s health %.0f -> %.0f" % [knife.stuck_in, h0, d.health])
+	var drops0: int = main.blood.drop_count()
+	var pull_from: Vector3 = rc.global_position
+	for k in 10:
+		rc.global_position = pull_from + Vector3(0, 0, 0.03 * (k + 1))
+		await frames(1)
+	await frames(10)
+	check("pulling it out frees it + bleeds", knife.stuck_in == null and main.blood.drop_count() > drops0, "stuck=%s drops %d -> %d" % [knife.stuck_in, drops0, main.blood.drop_count()])
+	# slash: a fresh standing dummy, edge-first sideways through the neck
+	var d5: Node3D = preload("res://game/content/spawnables.gd").spawn("dummy", main, Transform3D(Basis(), Vector3(8.0, 0.0, 2.0)))
+	await frames(150)
+	var neck: Vector3 = d5.bones["neck"].global_position
+	var kb := Basis(Vector3(0, -1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1))   # blade -> -Z, edge -> -X
+	var s0 := neck + Vector3(0.22, 0, 0.15)
+	rc.global_transform = Transform3D(kb, s0)
+	rh.snap_to_controller()
+	knife.global_transform = rh.global_transform * knife.grip_local().affine_inverse()
+	await frames(20)
+	for k in 8:
+		rc.global_position = s0 + Vector3(-0.065 * (k + 1), 0, 0)
+		await frames(1)
+	await frames(5)
+	check("fast slash cuts the head off", d5.severed.has("neck") or d5.severed.has("head"), str(d5.severed.keys()))
+	# back in the sheath (walk the hand over instead of teleporting it)
+	var from_p: Vector3 = rc.global_position
+	for k in 60:
+		rc.global_transform = Transform3D(Basis(), from_p.lerp(sh.mouth_global(), float(k + 1) / 60.0))
+		await frames(1)
+	await frames(10)
+	rc.floats["grip"] = 0.0
+	await frames(5)
+	await shot("16_sheath", sh.global_position + Vector3(0.3, 0.1, -0.45), sh.global_position)
+	check("let go at the chest = knife sheathed", sh.knife == knife and knife.sheath == sh, "sheath.knife=%s" % sh.knife)

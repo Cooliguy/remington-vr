@@ -174,8 +174,6 @@ func set_part_grabbed(part: String, on: bool) -> void:
 		_soft[p] = maxi(0, int(_soft.get(p, 0)) + (1 if on else -1))
 		if _soft[p] == 0:
 			_soft.erase(p)
-	if on:
-		_scared = maxf(_scared, 3.0)
 
 func _subtree(part: String) -> Array:
 	var out := [part]
@@ -263,6 +261,16 @@ func bullet_hit(bone: RigidBody3D, pos: Vector3, dir: Vector3, normal: Vector3, 
 	var sfx := get_tree().get_first_node_in_group("sfx")
 	if sfx:
 		sfx.play("hit_flesh", pos, -2.0)
+
+## Knife stab / slash. `sever_it` = a fast slash through a thin part takes it off.
+func knife_hit(bone: RigidBody3D, pos: Vector3, dir: Vector3, normal: Vector3, dmg: float, sever_it: bool) -> void:
+	var mult := 1.0 if DAMAGE.has(bone.part) else 0.6
+	_damage(dmg * mult, 0.6)
+	var blood := get_tree().get_first_node_in_group("blood")
+	if blood:
+		blood.bullet_wound(pos, dir, normal, bone, false)
+	if sever_it and bone.part in SEVERABLE and not severed.has(bone.part):
+		sever(bone.part, dir * 2.5)
 
 func hand_hit(bone: RigidBody3D, hand: RigidBody3D, rel_speed: float) -> void:
 	if rel_speed < 2.0:
@@ -441,16 +449,15 @@ const SOFT := 0.08           # strength of a grabbed limb
 func _update_mood(delta: float) -> void:
 	_flinch = maxf(0.0, _flinch - delta)
 	_scared = maxf(0.0, _scared - delta)
-	var threat := _threat_level()
-	if threat > 0.5:
-		_scared = maxf(_scared, 1.5)
+	# only getting hurt makes them cower (flinch hard, then stay scared for a few seconds)
 	var want := 0.0
 	if not dead:
-		want = maxf(threat, 1.0 if _flinch > 0.0 else 0.0)
-		if _scared > 0.0:
-			want = maxf(want, 0.45)
+		if _flinch > 0.0:
+			want = 1.0
+		elif _scared > 0.0:
+			want = 0.8 * clampf(_scared / 1.5, 0.0, 1.0)
 		if health < 40.0:
-			want = maxf(want, 0.6)
+			want = maxf(want, 0.5)
 	_fear = move_toward(_fear, want, delta * (6.0 if want > _fear else 1.5))
 
 ## 0..1: a gun pointed at us, or a fist coming fast.

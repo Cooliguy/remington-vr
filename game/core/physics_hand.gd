@@ -68,6 +68,12 @@ var _finger_frame := 0
 var _player_rid := RID()
 var _vel_hist: Array[Vector3] = []   # recent controller velocities (for throwing)
 var fingers = null   # FingerSim
+var _fing_shape: CollisionShape3D
+var _fing_curl := 0.0
+var _hint: MeshInstance3D          # grab helper: shows what a squeeze would grab
+var _hint_t := 0
+var _a_down := false
+var _b_down := false
 
 signal grabbed(body: RigidBody3D, kind: String)
 signal released(body: RigidBody3D, kind: String)
@@ -105,6 +111,7 @@ func setup(ctrl: Node3D, p_side: float, player_body: PhysicsBody3D) -> void:
 	fing.shape = fb
 	fing.transform = Transform3D(hand_pose().basis, pose_point(Vector3(0.028 * side, 0.0, -0.062)))
 	add_child(fing)
+	_fing_shape = fing
 
 	visual = HandVisual.new()
 	visual.setup(side)
@@ -160,6 +167,23 @@ func setup(ctrl: Node3D, p_side: float, player_body: PhysicsBody3D) -> void:
 	_far_marker.top_level = true
 	_far_marker.visible = false
 	add_child(_far_marker)
+	_hint = MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = 0.011
+	hm.height = 0.022
+	hm.radial_segments = 8
+	hm.rings = 4
+	_hint.mesh = hm
+	var hmat := StandardMaterial3D.new()
+	hmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hmat.albedo_color = Color(1.0, 0.95, 0.6)
+	hmat.no_depth_test = true
+	hmat.render_priority = 2
+	_hint.material_override = hmat
+	_hint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hint.top_level = true
+	_hint.visible = false
+	add_child(_hint)
 
 ## Grip position + aim rotation (+ HAND_PITCH).
 func ctrl_xform() -> Transform3D:
@@ -180,8 +204,10 @@ func _target_transform() -> Transform3D:
 	var t: Transform3D = ctrl_xform()
 	if held_kind == "bolt" and is_instance_valid(held):
 		t.origin = held.bolt_knob_global()
-	elif held_kind == "attachment" and is_instance_valid(held):
+	elif held_kind == "part" and is_instance_valid(held):
 		t.origin = held.grab_global()
+	elif held_kind == "control" and is_instance_valid(held):
+		t.origin = held.control_grab_global(String(held_point.get_meta("control")))
 	return t
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
@@ -294,6 +320,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		tg = [trig, grip, grip, grip, maxf(grip, trig * 0.4) * 0.9]
 	fingers.step(tg, delta)
+	_update_finger_shape()
+	_update_hint()
 
 	if held and held_kind in ["body", "grip", "fore"]:
 		_drive_held(delta)
@@ -304,19 +332,35 @@ func _physics_process(delta: float) -> void:
 		if is_instance_valid(d):
 			var pull := (ctrl_xform().origin - global_position).length()
 			d.strain(held, pull, delta)
-	# trigger while holding an attachment = change its mode (zoom / laser / bipod)
+	# button edges
 	var trig_edge := not _trig_down and trig > 0.75
 	if trig > 0.75:
 		_trig_down = true
 	elif trig < 0.35:
 		_trig_down = false
-	if trig_edge and is_instance_valid(held) and held.has_meta("attachment") and held_kind != "grip":
+	var a_btn: bool = controller.is_button_pressed("ax_button")
+	var b_btn: bool = controller.is_button_pressed("by_button")
+	var a_edge := a_btn and not _a_down
+	var b_edge := b_btn and not _b_down
+	_a_down = a_btn
+	_b_down = b_btn
+	var is_part: bool = is_instance_valid(held) and held.has_meta("part")
+	# parts: trigger flips a rail lock lever, B/Y changes mode (zoom / laser / bipod)
+	if is_part and held_kind == "part" and trig_edge:
+		held.toggle_lock()
+	if is_part and held_kind != "grip" and b_edge:
 		held.cycle_mode()
-	if held_kind == "attachment" and is_instance_valid(held):
-		if held.drive_adjust(ctrl_xform().origin):
-			_pull_off_attachment()
+	if held_kind == "part" and is_instance_valid(held):
+		if held.drive_mounted(ctrl_xform()):
+			_pull_off_part()
+	elif held_kind == "control" and is_instance_valid(held):
+		held.drive_control(String(held_point.get_meta("control")), ctrl_xform(), self)
 	if held_kind == "grip" and is_instance_valid(held):
 		held.set_trigger(trig)
+		if a_edge and held.has_method("button_a"):
+			held.button_a()
+		if b_edge and held.has_method("button_b"):
+			held.button_b()
 	elif held_kind == "bolt" and is_instance_valid(held):
 		held.drive_bolt(ctrl_xform().origin)
 
@@ -336,22 +380,13 @@ func try_grab() -> void:
 	if held:
 		return
 	var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.015))
-	# 1) special grab points (gun grip / fore-end / bolt handle)
-	var best_area: Area3D = null
-	var best_d := INF
-	for a in grab_area.get_overlapping_areas():
-		if not a.has_meta("grab_point"):
-			continue
-		var gun = a.get_meta("owner")
-		if not is_instance_valid(gun) or not gun.can_grab_point(String(a.get_meta("grab_point")), self):
-			continue
-		var d := a.global_position.distance_to(palm) - float(a.get_meta("priority", 0.0))
-		if d < best_d:
-			best_d = d
-			best_area = a
+	# 1) special grab points (gun grip / fore-end / bolt handle / parts / controls)
+	var best_area: Area3D = _best_area(palm)
 	if best_area:
 		var gun: RigidBody3D = best_area.get_meta("owner")
 		var kind := String(best_area.get_meta("grab_point"))
+		if gun.has_method("before_grab"):
+			gun.before_grab(self, kind)
 		held = gun
 		held_kind = kind
 		held_point = best_area
@@ -368,31 +403,18 @@ func try_grab() -> void:
 				hold_curl = 0.72
 			"bolt":
 				hold_curl = 0.78
-			"attachment":
+			"part", "control":
 				hold_curl = 0.7
-				if is_instance_valid(gun.gun):
-					add_collision_exception_with(gun.gun)
-					_extra_exception = gun.gun
+				var body: PhysicsBody3D = gun.get_gun() if gun.has_method("get_gun") else gun
+				if is_instance_valid(body) and body != gun:
+					add_collision_exception_with(body)
+					_extra_exception = body
 		gun.on_hand_grab(self, kind)
 		grabbed.emit(gun, kind)
 		return
 
 	# 2) any dynamic body (props, rounds, ragdoll parts)
-	var best_body: RigidBody3D = null
-	best_d = INF
-	for b in grab_area.get_overlapping_bodies():
-		if not (b is RigidBody3D) or b.has_meta("is_hand") or b.freeze:
-			continue
-		if b.has_meta("no_grab"):
-			continue
-		if other_hand and other_hand.held == b and b.has_meta("round"):
-			continue
-		var d := (b as Node3D).global_position.distance_to(palm)
-		if b.has_meta("round"):
-			d -= 0.05
-		if d < best_d:
-			best_d = d
-			best_body = b
+	var best_body: RigidBody3D = _best_body(palm)
 	if best_body == null:
 		return
 	held = best_body
@@ -421,10 +443,28 @@ func try_grab() -> void:
 		best_body.on_hand_grab(self, held_kind)
 	grabbed.emit(best_body, held_kind)
 
-## Pulled an attached attachment off its rail: it becomes a normal held object.
-func _pull_off_attachment() -> void:
+## A loose part we're holding just snapped onto a mount: keep holding it, now working the mount.
+func switch_to_mounted(part: RigidBody3D) -> void:
+	if joint and is_instance_valid(joint):
+		joint.queue_free()
+	joint = null
+	held = part
+	held_kind = "part"
+	hold_curl = 0.7
+	call_deferred("_except_gun_of", part)
+
+func _except_gun_of(part: RigidBody3D) -> void:
+	if not is_instance_valid(part):
+		return
+	var body: PhysicsBody3D = part.get_gun()
+	if is_instance_valid(body) and body != part:
+		add_collision_exception_with(body)
+		_extra_exception = body
+
+## Pulled a mounted part off: it becomes a normal held object.
+func _pull_off_part() -> void:
 	var a := held
-	a.on_hand_release(self, "attachment")
+	a.on_hand_release(self, "part")
 	a.detach()
 	held_kind = "body"
 	hold_curl = 0.6
@@ -611,3 +651,90 @@ func _apply_throw(b: RigidBody3D) -> void:
 	var boost := 1.25 if b.mass < 3.0 else (1.1 if b.mass < 12.0 else 1.0)
 	b.linear_velocity = throw_v * boost
 	b.angular_velocity = angular_velocity * 0.6
+
+# ---------------------------------------------------------------- grab choice + helper
+
+## Distance from p to the surface of a grab point's shape (0 inside).
+func _area_dist(a: Area3D, p: Vector3) -> float:
+	if a.get_child_count() == 0 or not (a.get_child(0) is CollisionShape3D):
+		return a.global_position.distance_to(p)
+	var cs := a.get_child(0) as CollisionShape3D
+	var xf := a.global_transform * cs.transform
+	if cs.shape is SphereShape3D:
+		return maxf(0.0, xf.origin.distance_to(p) - (cs.shape as SphereShape3D).radius)
+	if cs.shape is BoxShape3D:
+		var local := xf.affine_inverse() * p
+		var h := (cs.shape as BoxShape3D).size * 0.5
+		var c := Vector3(clampf(local.x, -h.x, h.x), clampf(local.y, -h.y, h.y), clampf(local.z, -h.z, h.z))
+		return (local - c).length()
+	return xf.origin.distance_to(p)
+
+## Best special grab point for a palm position: closest shape surface wins, centre distance breaks
+## ties (so a small bolt knob only wins when the hand is really on it), priority is a small bonus.
+func _best_area(palm: Vector3) -> Area3D:
+	var best: Area3D = null
+	var best_d := INF
+	for a in grab_area.get_overlapping_areas():
+		if not a.has_meta("grab_point"):
+			continue
+		var gun = a.get_meta("owner")
+		if not is_instance_valid(gun) or not gun.can_grab_point(String(a.get_meta("grab_point")), self):
+			continue
+		var d := _area_dist(a, palm) + 0.3 * a.global_position.distance_to(palm) - float(a.get_meta("priority", 0.0))
+		if d < best_d:
+			best_d = d
+			best = a
+	return best
+
+func _best_body(palm: Vector3) -> RigidBody3D:
+	var best: RigidBody3D = null
+	var best_d := INF
+	for b in grab_area.get_overlapping_bodies():
+		if not (b is RigidBody3D) or b.has_meta("is_hand") or b.freeze:
+			continue
+		if b.has_meta("no_grab"):
+			continue
+		if other_hand and other_hand.held == b and b.has_meta("round"):
+			continue
+		var d := (b as Node3D).global_position.distance_to(palm)
+		if b.has_meta("round"):
+			d -= 0.05
+		if d < best_d:
+			best_d = d
+			best = b
+	return best
+
+## Grab helper: a small glowing dot on whatever a squeeze would grab right now.
+func _update_hint() -> void:
+	if held or _pulling:
+		_hint.visible = false
+		return
+	_hint_t += 1
+	if _hint_t % 2 != 0:
+		return
+	var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.015))
+	var a := _best_area(palm)
+	if a:
+		_hint.global_position = a.global_position
+		_hint.visible = true
+		return
+	var b := _best_body(palm)
+	if b:
+		_hint.global_position = b.global_position
+		_hint.visible = true
+	else:
+		_hint.visible = false
+
+## The finger collision box pulls back towards the palm as the fingers curl into a fist.
+func _update_finger_shape() -> void:
+	if _fing_shape == null:
+		return
+	var c: float = (fingers.curl_amount(1) + fingers.curl_amount(2) + fingers.curl_amount(3)) / 3.0
+	c = clampf(c, 0.0, 1.0)
+	if absf(c - _fing_curl) < 0.08:
+		return
+	_fing_curl = c
+	var length: float = 0.075 * (1.0 - 0.6 * c)
+	var cz: float = -0.062 + 0.075 * 0.6 * c * 0.5
+	(_fing_shape.shape as BoxShape3D).size = Vector3(0.024, 0.08, length) * HAND_SCALE
+	_fing_shape.transform = Transform3D(hand_pose().basis, pose_point(Vector3(0.028 * side - 0.01 * c * side, 0.0, cz)))

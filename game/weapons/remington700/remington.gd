@@ -8,6 +8,7 @@ extends RigidBody3D
 
 const MODEL := preload("res://game/weapons/remington700/remington700.glb")
 const RoundScript := preload("res://game/weapons/round.gd")
+const Hulls := preload("res://game/core/hull_slicer.gd")
 const FLASH_TEX := preload("res://game/textures/muzzle_flash.png")
 
 const LIFT_ANGLE := deg_to_rad(62.0)
@@ -47,16 +48,18 @@ var _flash_light: OmniLight3D
 var _flash_t := 0.0
 var _bipod_shape: CollisionShape3D
 
-# attachment slots (gun space). Rails slide along Z within `range`.
-var slots := {
-	"top_rail": {"pos": Vector3(0, 0.056, 0.06), "range": Vector2(-0.03, 0.03), "accepts": ["scope"], "item": null},
-	"muzzle": {"pos": Vector3(0, 0, -0.505), "range": Vector2(0, 0), "accepts": ["suppressor"], "item": null},
-	"under": {"pos": Vector3(0, -0.07, -0.2), "range": Vector2(-0.08, 0.06), "accepts": ["bipod"], "item": null},
-	"side": {"pos": Vector3(0.022, -0.035, -0.17), "range": Vector2(-0.08, 0.06), "accepts": ["laser"], "item": null},
+# Attachment mounts (gun space, see game/weapons/parts/part.gd). Rails: progress 0 = front-most
+# seat, they slide on from the far end. The muzzle is threaded: screw the suppressor on.
+var mounts := {
+	"top_rail": {"type": "rail", "xf": Transform3D(Basis(), Vector3(0, 0.056, 0.03)), "axis": Vector3(0, 0, 1), "travel": 0.09, "accepts": ["scope", "laser"], "item": null},
+	"side": {"type": "rail", "xf": Transform3D(Basis(), Vector3(0.022, -0.035, -0.23)), "axis": Vector3(0, 0, 1), "travel": 0.13, "accepts": ["laser"], "item": null},
+	"under": {"type": "rail", "xf": Transform3D(Basis(), Vector3(0, -0.07, -0.14)), "axis": Vector3(0, 0, -1), "travel": 0.13, "accepts": ["bipod"], "item": null},
+	"muzzle": {"type": "thread", "xf": Transform3D(Basis(), Vector3(0, 0, -0.505)), "axis": Vector3(0, 0, -1), "travel": 0.02, "turns": 2.0, "accepts": ["suppressor"], "item": null},
 }
 
 func _ready() -> void:
 	add_to_group("guns")
+	add_to_group("mount_hosts")
 	set_meta("gun", "remington700")
 	mass = 3.6
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
@@ -79,12 +82,20 @@ func _ready() -> void:
 	_round_rest = _round_vis.transform
 	_compute_knob()
 
-	_add_box_shape(Vector3(0.046, 0.145, 0.85), Vector3(0, -0.08, 0.161))   # stock
-	_add_box_shape(Vector3(0.034, 0.105, 0.785), Vector3(0, -0.028, -0.108))  # action + barrel
+	# collision = convex slices of the real stock + action/barrel meshes (no invisible boxes)
+	for nm in ["Handle", "Action"]:
+		var mi := _model.find_child(nm, true, false) as MeshInstance3D
+		if mi == null:
+			continue
+		for h in Hulls.hulls(mi.mesh, Hulls.mesh_xf(self, mi)):
+			var cs := CollisionShape3D.new()
+			cs.shape = h[0]
+			cs.transform = h[1]
+			add_child(cs)
 
 	_add_grab_point("grip", _sphere(0.055), Transform3D(Basis(), GRIP_POS), 0.0)
 	_add_grab_point("fore", _box(Vector3(0.08, 0.09, 0.36)), Transform3D(Basis(), Vector3(0, -0.045, -0.12)), 0.0)
-	_bolt_area = _add_grab_point("bolt", _sphere(0.04), Transform3D(Basis(), knob_local()), 0.04)
+	_bolt_area = _add_grab_point("bolt", _sphere(0.028), Transform3D(Basis(), knob_local()), 0.0)
 
 	_load_zone = Area3D.new()
 	_load_zone.collision_layer = 0
@@ -328,15 +339,17 @@ func pull_trigger() -> void:
 	_fire()
 
 func _fire() -> void:
-	var sup = slot_item("muzzle")
+	var sup = mount_item("muzzle")
+	if sup and not sup.is_seated():
+		sup = null
 	var muzzle := global_transform * (MUZZLE + (Vector3(0, 0, -0.17) if sup else Vector3.ZERO))
 	var dir := -global_transform.basis.z.normalized()
 	var excl: Array[RID] = [get_rid()]
 	for h in [grip_hand, fore_hand, bolt_hand]:
 		if h and is_instance_valid(h):
 			excl.append(h.get_rid())
-	for sname in slots:
-		var it = slots[sname].item
+	for sname in mounts:
+		var it = mounts[sname].item
 		if is_instance_valid(it):
 			excl.append(it.get_rid())
 	var bal := get_tree().get_first_node_in_group("ballistics")
@@ -361,11 +374,10 @@ func _fire() -> void:
 
 func _physics_process(delta: float) -> void:
 	_load_cd = maxf(0.0, _load_cd - delta)
-	_check_attach()
 	if slide > 0.7 and _load_cd <= 0.0:
 		var zone := global_transform * LOAD_ZONE
 		for b in get_tree().get_nodes_in_group("rounds"):
-			if not b.spent and b.held_by != null and b.global_position.distance_to(zone) < 0.06:
+			if not b.spent and b.caliber == "3006" and b.held_by != null and b.global_position.distance_to(zone) < 0.06:
 				if mag < MAG_CAP:
 					mag += 1
 				elif chamber == EMPTY:
@@ -409,61 +421,30 @@ func _fit_slots() -> void:
 	var maxx := -INF
 	for v in verts:
 		var g: Vector3 = xf * v
-		if g.z > -0.26 and g.z < -0.12:
+		if g.z > -0.27 and g.z < -0.1:
 			miny = minf(miny, g.y)
 			maxx = maxf(maxx, g.x)
 	if miny < INF:
-		slots["under"].pos = Vector3(0, miny - 0.002, -0.2)
-		slots["side"].pos = Vector3(maxx + 0.001, (miny + 0.0) * 0.5, -0.17)
+		mounts["under"].xf = Transform3D(Basis(), Vector3(0, miny - 0.002, -0.14))
+		mounts["side"].xf = Transform3D(Basis(), Vector3(maxx + 0.001, miny * 0.5, -0.23))
 
-func slot_position(sname: String) -> Vector3:
-	return slots[sname].pos
-
-func slot_range(sname: String) -> Vector2:
-	return slots[sname].range
-
-func slot_item(sname: String):
-	var it = slots[sname].item
+func mount_item(n: String):
+	var it = mounts[n].item
 	return it if is_instance_valid(it) else null
 
-func release_slot(sname: String) -> void:
-	if slots.has(sname):
-		slots[sname].item = null
-	on_attachment_changed()
+func get_gun() -> PhysicsBody3D:
+	return self
 
-func on_attachment_changed() -> void:
-	for sname in slots:
-		var it = slots[sname].item
-		if it != null and not is_instance_valid(it):
-			slots[sname].item = null
+func on_mount_changed(_n: String) -> void:
 	update_bipod()
 
-## Put an attachment on directly (used when spawning).
-func attach(item: RigidBody3D, sname: String, slide := 0.0) -> void:
-	slots[sname].item = item
-	item.attach_to(self, sname, slide)
-
-func _check_attach() -> void:
-	for a in get_tree().get_nodes_in_group("attachments"):
-		if a.gun != null or a.held_by == null or Time.get_ticks_msec() < a.no_attach_until:
-			continue
-		for sname in slots:
-			var sl: Dictionary = slots[sname]
-			if sl.item != null or not (a.kind in sl.accepts):
-				continue
-			var sp: Vector3 = global_transform * sl.pos
-			var ap: Vector3 = a.global_position
-			if ap.distance_to(sp) < 0.07:
-				# must roughly line up with the barrel
-				if (-a.global_transform.basis.z).dot(-global_transform.basis.z) < 0.6:
-					continue
-				var local_z := clampf((to_local(ap) - sl.pos).z, sl.range.x, sl.range.y)
-				attach(a, sname, local_z)
-				return
+func on_mount_moved(n: String, _part) -> void:
+	if n == "under":
+		update_bipod()
 
 ## Deployed bipod legs become part of the rifle's collision (so it can rest on things).
 func update_bipod() -> void:
-	var bp = slot_item("under")
+	var bp = mount_item("under")
 	var deployed: bool = bp != null and bp.bipod_deployed()
 	if deployed:
 		if _bipod_shape == null:

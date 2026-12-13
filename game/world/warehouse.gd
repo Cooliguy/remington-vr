@@ -7,6 +7,7 @@ const CRATE_TEX := preload("res://game/textures/crate.png")
 
 const SIZE := Vector3(36, 9, 36)
 var bench_top := Vector3(0, 0.9, -0.85)
+var bench2_top := Vector3(2.1, 0.9, -0.85)   # M4 bench
 
 func _ready() -> void:
 	_environment()
@@ -31,10 +32,11 @@ func _ready() -> void:
 	_static_box("Step2", Vector3(2, 1.0, 2), Vector3(8, 0.5, 4), concrete)
 	# bench (rifle + rounds go here)
 	var wood := _plain(Color(0.45, 0.32, 0.2), 0.7)
-	_static_box("BenchTop", Vector3(1.8, 0.06, 0.7), bench_top - Vector3(0, 0.03, 0), wood)
-	for x in [-0.8, 0.8]:
-		for z in [-0.28, 0.28]:
-			_static_box("BenchLeg", Vector3(0.06, 0.87, 0.06), Vector3(x, 0.435, bench_top.z + z), dark)
+	for top in [bench_top, bench2_top]:
+		_static_box("BenchTop", Vector3(1.8, 0.06, 0.7), top - Vector3(0, 0.03, 0), wood)
+		for x in [-0.8, 0.8]:
+			for z in [-0.28, 0.28]:
+				_static_box("BenchLeg", Vector3(0.06, 0.87, 0.06), Vector3(top.x + x, 0.435, top.z + z), dark)
 	# crates
 	var crate_mat := StandardMaterial3D.new()
 	crate_mat.albedo_texture = CRATE_TEX

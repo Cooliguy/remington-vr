@@ -7,6 +7,8 @@ const Ballistics := preload("res://game/fx/ballistics.gd")
 const Sfx := preload("res://game/fx/sfx.gd")
 const Player := preload("res://game/core/xr_player.gd")
 const Spawn := preload("res://game/content/spawnables.gd")
+const Sheath := preload("res://game/weapons/knife/sheath.gd")
+var sheath: Node3D
 
 var world: Node3D
 var player: CharacterBody3D
@@ -45,6 +47,12 @@ func _ready() -> void:
 	player.global_position = Vector3(0, 0, 0)
 
 	_spawn_start_props()
+	sheath = Sheath.new()
+	sheath.name = "Sheath"
+	sheath.player = player
+	add_child(sheath)
+	var knife = Spawn.spawn("knife", self, Transform3D())
+	sheath.take(knife)
 	await get_tree().physics_frame
 	player.place_hands()
 	_prewarm_shaders()
@@ -58,9 +66,14 @@ func _spawn_start_props() -> void:
 	# rifle lying on its side on the bench, muzzle pointing left
 	var rifle_basis := Basis(Vector3.UP, PI * 0.5) * Basis(Vector3.BACK, PI * 0.5)
 	var rifle = Spawn.spawn("remington", self, Transform3D(rifle_basis, bench + Vector3(0.05, 0.03, 0.05)))
-	rifle.attach(Spawn.spawn("scope", self, rifle.global_transform), "top_rail")
+	Spawn.spawn("scope", self, rifle.global_transform).seat_on(rifle, "top_rail")
 	Spawn.spawn_attachment_row(self, bench + Vector3(0.0, 0.0, 0.22), 0.0)
 	Spawn.spawn_round_row(self, bench + Vector3(0.0, 0.0, -0.22), 0.0, 10)
+	# M4 bench: assembled rifle, spare barrels / flash hider / mags, a row of 5.56
+	var b2: Vector3 = world.bench2_top
+	Spawn.spawn("m4", self, Transform3D(rifle_basis, b2 + Vector3(0.0, 0.03, 0.05)))
+	Spawn.spawn_m4_parts(self, b2 + Vector3(-0.2, 0.0, 0.24), 0.0)
+	Spawn.spawn_round_row(self, b2 + Vector3(0.0, 0.0, -0.24), 0.0, 12, "round556")
 	Spawn.spawn("dummy", self, Transform3D(Basis(), Vector3(0.0, 0.0, -4.5)))
 	Spawn.spawn("dummy", self, Transform3D(Basis(Vector3.UP, 0.4), Vector3(2.2, 0.0, -7.0)))
 
@@ -74,8 +87,10 @@ func spawn_in_front(id: String, dist := 1.6) -> Node3D:
 		"dummy":
 			var yaw := atan2(-fwd.x, -fwd.z)
 			return Spawn.spawn("dummy", self, Transform3D(Basis(Vector3.UP, yaw), pos))
-		"remington":
-			return Spawn.spawn("remington", self, Transform3D(Basis(Vector3.UP, atan2(-fwd.x, -fwd.z)), pos + Vector3(0, 1.2, 0) - fwd * 0.9))
+		"remington", "m4":
+			return Spawn.spawn(id, self, Transform3D(Basis(Vector3.UP, atan2(-fwd.x, -fwd.z)), pos + Vector3(0, 1.2, 0) - fwd * 0.9))
+		"knife":
+			return Spawn.spawn("knife", self, Transform3D(Basis(Vector3.UP, atan2(-fwd.x, -fwd.z)), Vector3(head.x, head.y - 0.35, head.z) + fwd * 0.45))
 	return null
 
 func menu_action(id: String) -> void:
@@ -94,7 +109,29 @@ func menu_action(id: String) -> void:
 		"spawn_remington":
 			var g = spawn_in_front("remington", 1.0)
 			if g:
-				g.attach(Spawn.spawn("scope", self, g.global_transform), "top_rail")
+				Spawn.spawn("scope", self, g.global_transform).seat_on(g, "top_rail")
+		"spawn_m4":
+			spawn_in_front("m4", 1.0)
+		"spawn_m4_parts":
+			var h3: Vector3 = player.head_position()
+			var f3: Vector3 = -player.camera.global_transform.basis.z
+			f3.y = 0
+			f3 = f3.normalized()
+			var c3 := Vector3(h3.x, h3.y - 0.5, h3.z) + f3 * 0.55
+			var y3 := atan2(-f3.x, -f3.z)
+			_ammo_tray(c3 + Basis(Vector3.UP, y3) * Vector3(0.1, 0, 0), y3, Vector3(1.2, 0.02, 0.2))
+			Spawn.spawn_m4_parts(self, c3, y3)
+		"spawn_556":
+			var h4: Vector3 = player.head_position()
+			var f4: Vector3 = -player.camera.global_transform.basis.z
+			f4.y = 0
+			f4 = f4.normalized()
+			var c4 := Vector3(h4.x, h4.y - 0.5, h4.z) + f4 * 0.45
+			var y4 := atan2(-f4.x, -f4.z)
+			_ammo_tray(c4, y4, Vector3(0.24, 0.02, 0.1))
+			Spawn.spawn_round_row(self, c4, y4, 10, "round556")
+		"spawn_knife":
+			spawn_in_front("knife", 0.6)
 		"spawn_attachments":
 			var head2: Vector3 = player.head_position()
 			var fwd2: Vector3 = -player.camera.global_transform.basis.z

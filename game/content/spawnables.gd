@@ -5,8 +5,12 @@ extends RefCounted
 const Dummy := preload("res://game/ragdoll/dummy.gd")
 const Remington := preload("res://game/weapons/remington700/remington.gd")
 const RoundScript := preload("res://game/weapons/round.gd")
-const Attachment := preload("res://game/weapons/attachments/attachment.gd")
-const ATTACHMENTS := ["scope", "suppressor", "bipod", "laser"]
+const Part := preload("res://game/weapons/parts/part.gd")
+const M4 := preload("res://game/weapons/m4/m4.gd")
+const Knife := preload("res://game/weapons/knife/knife.gd")
+## every removable part kind (scope/suppressor/bipod/laser fit the Remington; all but the bipod fit the M4)
+const PARTS := ["scope", "suppressor", "bipod", "laser", "flash_hider", "barrel_10", "barrel_14", "barrel_20",
+	"mag", "bcg", "charging_handle"]
 
 static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 	match id:
@@ -20,13 +24,26 @@ static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 			parent.add_child(g)
 			g.global_transform = xf
 			return g
-		"round":
+		"round", "round556":
 			var r: RigidBody3D = RoundScript.new()
+			if id == "round556":
+				r.caliber = "556"
 			parent.add_child(r)
 			r.global_transform = xf
 			return r
-	if id in ATTACHMENTS:
-		var a: RigidBody3D = Attachment.new()
+		"m4":
+			var m: RigidBody3D = M4.new()
+			parent.add_child(m)
+			m.global_transform = xf
+			m.assemble_default(func(k: String): return spawn(k, parent, xf))
+			return m
+		"knife":
+			var k: RigidBody3D = Knife.new()
+			parent.add_child(k)
+			k.global_transform = xf
+			return k
+	if id in PARTS:
+		var a: RigidBody3D = Part.new()
 		a.kind = id
 		parent.add_child(a)
 		a.global_transform = xf
@@ -35,11 +52,23 @@ static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 	return null
 
 ## A row of loose rounds lying on a surface, pointing sideways.
-static func spawn_round_row(parent: Node3D, center: Vector3, yaw: float, count := 10) -> void:
+static func spawn_round_row(parent: Node3D, center: Vector3, yaw: float, count := 10, id := "round") -> void:
 	var basis := Basis(Vector3.UP, yaw)
+	var gap := 0.017 if id == "round556" else 0.022
 	for i in count:
-		var off := Basis(Vector3.UP, yaw) * Vector3((i - (count - 1) * 0.5) * 0.022, 0.0065, 0)
-		spawn("round", parent, Transform3D(basis, center + off))
+		var off := Basis(Vector3.UP, yaw) * Vector3((i - (count - 1) * 0.5) * gap, 0.0065, 0)
+		spawn(id, parent, Transform3D(basis, center + off))
+
+## Spare M4 parts laid out: the two other barrels, a flash hider and two loaded mags.
+static func spawn_m4_parts(parent: Node3D, center: Vector3, yaw: float) -> void:
+	var b := Basis(Vector3.UP, yaw)
+	var lay := [["barrel_10", Vector3(-0.32, 0.03, 0.0)], ["barrel_20", Vector3(0.12, 0.03, 0.0)],
+		["flash_hider", Vector3(0.45, 0.02, 0.0)], ["mag", Vector3(0.58, 0.02, 0.0)], ["mag", Vector3(0.66, 0.02, 0.0)]]
+	for it in lay:
+		var rot := b * Basis(Vector3.UP, PI * 0.5) if String(it[0]).begins_with("barrel") else b
+		if it[0] == "mag":
+			rot = b * Basis(Vector3.RIGHT, PI * 0.5)
+		spawn(it[0], parent, Transform3D(rot, center + b * it[1]))
 
 ## Suppressor, bipod and laser laid out in a row (scope comes on the rifle).
 static func spawn_attachment_row(parent: Node3D, center: Vector3, yaw: float, with_scope := false) -> void:
