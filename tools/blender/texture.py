@@ -23,6 +23,12 @@ LOOKS = {
     "cord_olive": dict(base=(0.115, 0.135, 0.068), wear=(0.17, 0.18, 0.11), rough=(0.92, 0.85), metal=(0.0, 0.0), var=0.25, wear_amt=0.5, bump=(150, 1.00, "cord")),
     "cord_black": dict(base=(0.014, 0.014, 0.014), wear=(0.04, 0.04, 0.04), rough=(0.85, 0.75), metal=(0.0, 0.0), var=0.2, wear_amt=0.6, bump=(150, 1.00, "cord")),
     "kydex":     dict(base=(0.018, 0.018, 0.019), wear=(0.06, 0.06, 0.063), rough=(0.48, 0.38), metal=(0.0, 0.0), var=0.1, wear_amt=0.8, bump=(600, 0.18, "stipple")),
+    "walnut":    dict(base=(0.13, 0.05, 0.022), wear=(0.22, 0.1, 0.045), rough=(0.36, 0.3), metal=(0.0, 0.0), var=0.22, wear_amt=0.4, bump=(120, 0.2, "grain"), figure=((0.035, 0.012, 0.006), 38.0)),
+    "walnut_check": dict(base=(0.08, 0.03, 0.014), wear=(0.12, 0.05, 0.025), rough=(0.6, 0.5), metal=(0.0, 0.0), var=0.15, wear_amt=0.3, bump=(520, 0.9, "checker")),
+    "casehard":  dict(base=(0.3, 0.28, 0.3), wear=(0.55, 0.55, 0.56), rough=(0.28, 0.2), metal=(1.0, 1.0), var=0.08, wear_amt=0.7, bump=(520, 0.18, "engrave"),
+                      mottle=[(0.2, 0.2, 0.21), (0.05, 0.08, 0.15), (0.3, 0.3, 0.31), (0.2, 0.14, 0.08), (0.12, 0.11, 0.13), (0.36, 0.35, 0.34)]),
+    "blued":     dict(base=(0.018, 0.024, 0.045), wear=(0.4, 0.4, 0.42), rough=(0.2, 0.18), metal=(0.9, 1.0), var=0.12, wear_amt=0.8, bump=(1500, 0.03, "noise")),
+    "hull_red":  dict(base=(0.5, 0.035, 0.025), wear=(0.6, 0.12, 0.08), rough=(0.45, 0.4), metal=(0.0, 0.0), var=0.1, wear_amt=0.3, bump=(300, 0.15, "brushed")),
     "webbing":   dict(base=(0.10, 0.115, 0.065), wear=(0.15, 0.16, 0.1), rough=(0.95, 0.9), metal=(0.0, 0.0), var=0.2, wear_amt=0.3, bump=(300, 0.88, "cord")),
 }
 
@@ -90,6 +96,34 @@ def build_look(m, look_name, mask_img):
         nt.links.new(var, cv.inputs[i])
     nt.links.new(cv.outputs[0], basec.inputs[7])
     col = basec.outputs[2]
+    if "figure" in L:
+        fcol, fsc = L["figure"]
+        wv = _n(nt, "ShaderNodeTexWave", (-400, 900), wave_type="BANDS", bands_direction="Z")
+        wv.inputs["Scale"].default_value = fsc
+        wv.inputs["Distortion"].default_value = 6.0
+        wv.inputs["Detail"].default_value = 4.0
+        nt.links.new(tc.outputs["Object"], wv.inputs["Vector"])
+        fm = _n(nt, "ShaderNodeMix", (-200, 900), data_type="RGBA")
+        nt.links.new(_math(nt, "MULTIPLY", _math(nt, "POWER", wv.outputs["Fac"], 2.2), 0.85, clamp=True), fm.inputs["Factor"])
+        fc = _n(nt, "ShaderNodeRGB", (-400, 1100)); fc.outputs[0].default_value = (*fcol, 1)
+        nt.links.new(col, fm.inputs[6]); nt.links.new(fc.outputs[0], fm.inputs[7])
+        col = fm.outputs[2]
+    if "mottle" in L:
+        mn = _n(nt, "ShaderNodeTexNoise", (-600, 1200))
+        mn.inputs["Scale"].default_value = 28.0
+        mn.inputs["Detail"].default_value = 6.0
+        mn.inputs["Distortion"].default_value = 1.5
+        nt.links.new(tc.outputs["Object"], mn.inputs["Vector"])
+        ramp = _n(nt, "ShaderNodeValToRGB", (-350, 1200))
+        cols = L["mottle"]
+        el = ramp.color_ramp.elements
+        while len(el) < len(cols):
+            el.new(0.5)
+        for i, c in enumerate(cols):
+            el[i].position = 0.3 + 0.4 * i / (len(cols) - 1)
+            el[i].color = (*c, 1)
+        nt.links.new(mn.outputs["Fac"], ramp.inputs["Fac"])
+        col = ramp.outputs["Color"]
     if "tarnish" in L:
         tn = _n(nt, "ShaderNodeRGB", (-400, 750))
         tn.outputs[0].default_value = (*L["tarnish"], 1)
@@ -153,6 +187,38 @@ def build_look(m, look_name, mask_img):
         nz.inputs["Scale"].default_value = bscale
         nt.links.new(mp.outputs[0], nz.inputs["Vector"])
         h = nz.outputs["Fac"]
+    elif btype == "checker":
+        w1 = _n(nt, "ShaderNodeTexWave", (-400, -600), wave_type="BANDS", bands_direction="DIAGONAL", wave_profile="TRI")
+        w1.inputs["Scale"].default_value = bscale
+        nt.links.new(tc.outputs["Object"], w1.inputs["Vector"])
+        mp2 = _n(nt, "ShaderNodeMapping", (-600, -800))
+        mp2.inputs["Scale"].default_value = (-1.0, 1.0, 1.0)
+        nt.links.new(tc.outputs["Object"], mp2.inputs[0])
+        w2 = _n(nt, "ShaderNodeTexWave", (-400, -800), wave_type="BANDS", bands_direction="DIAGONAL", wave_profile="TRI")
+        w2.inputs["Scale"].default_value = bscale
+        nt.links.new(mp2.outputs[0], w2.inputs["Vector"])
+        h = _math(nt, "MINIMUM", w1.outputs["Fac"], w2.outputs["Fac"])
+    elif btype == "grain":
+        mp3 = _n(nt, "ShaderNodeMapping", (-600, -600))
+        mp3.inputs["Scale"].default_value = (30.0, 30.0, 1.0)
+        nt.links.new(tc.outputs["Object"], mp3.inputs[0])
+        nz3 = _n(nt, "ShaderNodeTexNoise", (-400, -600))
+        nz3.inputs["Scale"].default_value = bscale
+        nt.links.new(mp3.outputs[0], nz3.inputs["Vector"])
+        h = nz3.outputs["Fac"]
+    elif btype == "engrave":
+        vn = _n(nt, "ShaderNodeTexVoronoi", (-400, -600), feature="DISTANCE_TO_EDGE")
+        vn.inputs["Scale"].default_value = bscale
+        dist = _n(nt, "ShaderNodeTexNoise", (-600, -600))
+        dist.inputs["Scale"].default_value = 60.0
+        nt.links.new(tc.outputs["Object"], dist.inputs["Vector"])
+        vs = _n(nt, "ShaderNodeVectorMath", (-450, -750), operation="SCALE")
+        vs.inputs["Scale"].default_value = 0.004
+        nt.links.new(dist.outputs["Color"], vs.inputs[0])
+        va = _n(nt, "ShaderNodeVectorMath", (-420, -700), operation="ADD")
+        nt.links.new(tc.outputs["Object"], va.inputs[0]); nt.links.new(vs.outputs[0], va.inputs[1])
+        nt.links.new(va.outputs[0], vn.inputs["Vector"])
+        h = _math(nt, "MINIMUM", _math(nt, "MULTIPLY", vn.outputs["Distance"], 25.0), 1.0)
     else:
         h = fine
     bump = _n(nt, "ShaderNodeBump", (900, -500))

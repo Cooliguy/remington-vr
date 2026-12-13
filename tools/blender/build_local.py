@@ -7,6 +7,7 @@ from mathutils import Vector
 exec(open(os.path.join(HERE, "mk.py")).read())
 exec(open(os.path.join(HERE, "m4.py")).read())
 exec(open(os.path.join(HERE, "texture.py")).read())
+exec(open(os.path.join(HERE, "shotgun.py")).read())
 import time
 what = sys.argv[1] if len(sys.argv) > 1 else "m4"
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -81,3 +82,20 @@ elif what == "knife":
     render("knife_side", (0.9, 0.08, 0.0), (0, 0.08, -0.0), ortho=0.42)
     render("knife_34", (0.35, -0.25, 0.22), (0.03, 0.06, 0.0), lens=50)
     render("knife_close", (0.16, -0.05, 0.1), (0.0, 0.02, 0.0), lens=50)
+
+if what == "shotgun":
+    C, parts = build_shotgun()
+    LK = {"SG_Walnut": "walnut", "SG_WalnutCheck": "walnut_check", "SG_CaseHard": "casehard", "SG_Blued": "blued",
+          "SG_Recess": "recess", "SG_Brass": "brass", "SG_Hull": "hull_red"}
+    SIZES = {"Stock": 1024, "Barrels": 1024, "TopLever": 128, "Shell12": 128, "Shell12Spent": 128}
+    for n, ob in parts.items():
+        t0 = time.time()
+        bake_object(ob, LK, SIZES[n], "/tmp/renders/tex", "SG_" + n)
+        print("baked", n, round(time.time() - t0, 1), "s", flush=True)
+    os.makedirs(os.path.join(ROOT, "game/weapons/shotgun"), exist_ok=True)
+    export_glb(os.path.join(ROOT, "game/weapons/shotgun/shotgun.glb"), list(parts.values()))
+    bpy.ops.wm.save_as_mainfile(filepath="/tmp/renders/Shotgun.blend")
+    parts["Shell12"].location = G(0.06, 0.0, 0.2); parts["Shell12Spent"].location = G(0.09, 0.0, 0.2)
+    render("sg_side", (1.5, 0.13, -0.02), (0, 0.13, -0.02), ortho=1.3)
+    render("sg_34", (0.45, -0.55, 0.25), (0, 0.0, -0.02), lens=45)
+    render("sg_close", (0.2, -0.18, 0.12), (0, -0.04, -0.01), lens=50)
