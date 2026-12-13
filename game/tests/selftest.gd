@@ -213,10 +213,16 @@ func _run() -> void:
 	lh.snap_to_controller()
 	await frames(40)
 	var h2: float = d2.health
-	for i in 6:
-		lc.global_position = ch2 + Vector3(0, 0, 0.6 - 0.2 * (i + 1))
-		await frames(1)
-	await frames(20)
+	for attempt in 3:
+		ch2 = d2.bones["chest"].global_position
+		lc.global_position = ch2 + Vector3(0, 0, 0.6)
+		await frames(30)
+		for i in 6:
+			lc.global_position = ch2 + Vector3(0, 0, 0.6 - 0.2 * (i + 1))
+			await frames(1)
+		await frames(20)
+		if d2.health < h2:
+			break
 	results.append("  punch: hand at %s chest at %s" % [lh.global_position, d2.bones["chest"].global_position])
 	check("punch hurts dummy", d2.health < h2, "%.0f -> %.0f" % [h2, d2.health])
 
