@@ -12,7 +12,14 @@ const MAX_ANG_VEL := 45.0         # rad/s
 const HELD_MAX_FORCE := 300.0     # N   — per hand, on the held object
 const HELD_MAX_TORQUE := 45.0     # N·m — per hand, on the held object
 const RESYNC_DIST := 0.6          # m — fade + snap back when stuck this far away
-const PINCH := Transform3D(Basis(), Vector3(0.0, 0.032, -0.072))  # round held between thumb + index
+## Hand pose relative to the controller grip: tilted forward (fingers down) and scaled up.
+const HAND_PITCH := -0.42   # rad, ~24 deg nose-down
+const HAND_SCALE := 1.25
+static func hand_pose() -> Transform3D:
+	return Transform3D(Basis(Vector3.RIGHT, HAND_PITCH), Vector3.ZERO)
+static func pose_point(p: Vector3) -> Vector3:
+	return hand_pose() * (p * HAND_SCALE)
+var PINCH := Transform3D(Basis(), pose_point(Vector3(0.0, 0.032, -0.072)))  # round between thumb + index
 
 const L_WORLD := 1
 const L_PROPS := 2
@@ -72,19 +79,20 @@ func setup(ctrl: Node3D, p_side: float, player_body: PhysicsBody3D) -> void:
 
 	var palm := CollisionShape3D.new()
 	var pb := BoxShape3D.new()
-	pb.size = Vector3(0.03, 0.088, 0.09)
+	pb.size = Vector3(0.03, 0.088, 0.09) * HAND_SCALE
 	palm.shape = pb
-	palm.position = Vector3(0.03 * side, 0.0, 0.02)
+	palm.transform = Transform3D(hand_pose().basis, pose_point(Vector3(0.03 * side, 0.0, 0.02)))
 	add_child(palm)
 	var fing := CollisionShape3D.new()
 	var fb := BoxShape3D.new()
-	fb.size = Vector3(0.024, 0.08, 0.075)
+	fb.size = Vector3(0.024, 0.08, 0.075) * HAND_SCALE
 	fing.shape = fb
-	fing.position = Vector3(0.028 * side, 0.0, -0.062)
+	fing.transform = Transform3D(hand_pose().basis, pose_point(Vector3(0.028 * side, 0.0, -0.062)))
 	add_child(fing)
 
 	visual = HandVisual.new()
 	visual.setup(side)
+	visual.transform = Transform3D(hand_pose().basis.scaled(Vector3.ONE * HAND_SCALE), Vector3.ZERO)
 	add_child(visual)
 
 	grab_area = Area3D.new()
@@ -93,9 +101,9 @@ func setup(ctrl: Node3D, p_side: float, player_body: PhysicsBody3D) -> void:
 	grab_area.monitorable = false
 	var gs := CollisionShape3D.new()
 	var sph := SphereShape3D.new()
-	sph.radius = 0.075
+	sph.radius = 0.085
 	gs.shape = sph
-	gs.position = Vector3(0.0, 0.0, -0.015)
+	gs.position = pose_point(Vector3(0.0, 0.0, -0.015))
 	grab_area.add_child(gs)
 	add_child(grab_area)
 
@@ -262,12 +270,12 @@ func _physics_process(delta: float) -> void:
 
 	if _fade < 1.0:
 		_fade = minf(1.0, _fade + delta * 3.0)
-		visual.scale = Vector3.ONE * (0.6 + 0.4 * _fade)
+		visual.scale = Vector3.ONE * HAND_SCALE * (0.6 + 0.4 * _fade)
 
 func try_grab() -> void:
 	if held:
 		return
-	var palm := global_transform * Vector3(0.0, 0.0, -0.015)
+	var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.015))
 	# 1) special grab points (gun grip / fore-end / bolt handle)
 	var best_area: Area3D = null
 	var best_d := INF

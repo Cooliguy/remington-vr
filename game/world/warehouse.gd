@@ -42,30 +42,25 @@ func _ready() -> void:
 	var spots := [Vector3(4, 0.3, -4), Vector3(4.7, 0.3, -4.2), Vector3(4.3, 0.9, -4.1), Vector3(-4, 0.3, -7), Vector3(2.5, 0.3, -9), Vector3(-3, 0.3, 5)]
 	for p in spots:
 		_crate(p, crate_mat)
-	# lights
+	# lights: Quest 1 budget = one unshadowed sun + ambient. Lamps are emissive panels only
+	# (each OmniLight re-draws every mesh it touches in the Compatibility renderer).
 	var sun := DirectionalLight3D.new()
-	sun.rotation = Vector3(deg_to_rad(-60), deg_to_rad(35), 0)
-	sun.light_energy = 0.55
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 25.0
+	sun.rotation = Vector3(deg_to_rad(-55), deg_to_rad(35), 0)
+	sun.light_energy = 0.9
+	sun.light_color = Color(1.0, 0.97, 0.92)
+	sun.shadow_enabled = false
 	add_child(sun)
-	for p in [Vector3(0, 7.5, 0), Vector3(0, 7.5, -10), Vector3(-10, 7.5, -6), Vector3(9, 7.5, -6), Vector3(0, 7.5, 9)]:
-		var l := OmniLight3D.new()
-		l.position = p
-		l.omni_range = 16.0
-		l.light_energy = 0.9
-		l.light_color = Color(1.0, 0.96, 0.9)
-		add_child(l)
+	var em := StandardMaterial3D.new()
+	em.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	em.albedo_color = Color(1, 0.97, 0.9)
+	var lm := BoxMesh.new()
+	lm.size = Vector3(1.2, 0.08, 0.3)
+	for p in [Vector3(0, 8.3, 0), Vector3(0, 8.3, -10), Vector3(-10, 8.3, -6), Vector3(9, 8.3, -6), Vector3(0, 8.3, 9)]:
 		var lamp := MeshInstance3D.new()
-		var lm := BoxMesh.new()
-		lm.size = Vector3(1.2, 0.08, 0.3)
 		lamp.mesh = lm
-		var em := StandardMaterial3D.new()
-		em.emission_enabled = true
-		em.emission = Color(1, 0.97, 0.9)
-		em.emission_energy_multiplier = 2.0
 		lamp.material_override = em
-		lamp.position = p + Vector3(0, 0.8, 0)
+		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lamp.position = p
 		add_child(lamp)
 
 func _environment() -> void:
@@ -74,8 +69,8 @@ func _environment() -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.2, 0.21, 0.23)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.57, 0.62)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.6, 0.62, 0.66)
+	env.ambient_light_energy = 0.85
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	we.environment = env
 	add_child(we)

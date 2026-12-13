@@ -27,7 +27,7 @@ window/vsync/vsync_mode=0
 
 3d/physics_engine="Jolt Physics"
 common/physics_ticks_per_second=72
-common/max_physics_steps_per_frame=4
+common/max_physics_steps_per_frame=2
 3d/default_gravity=9.81
 
 [rendering]
@@ -40,5 +40,6 @@ anti_aliasing/quality/msaa_3d=2
 [xr]
 
 openxr/enabled=true
-openxr/foveation_level=0
+openxr/foveation_level=3
+openxr/foveation_dynamic=true
 shaders/enabled=true

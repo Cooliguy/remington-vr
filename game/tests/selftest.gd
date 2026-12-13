@@ -222,7 +222,7 @@ func _run() -> void:
 
 	# grab dummy by the head and drag it
 	var hd: RigidBody3D = d2.bones["head"]
-	lc.global_transform = Transform3D(Basis(), hd.global_position + Vector3(0, 0.0, 0.17))
+	lc.global_transform = Transform3D(Basis(), hd.global_position + Vector3(0, 0.03, 0.17))
 	lh.snap_to_controller()
 	await frames(1)
 	lc.floats["grip"] = 1.0

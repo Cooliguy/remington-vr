@@ -175,6 +175,7 @@ func _build_flash() -> void:
 	_flash_light.light_color = Color(1.0, 0.75, 0.4)
 	_flash_light.omni_range = 6.0
 	_flash_light.light_energy = 0.0
+	_flash_light.visible = false
 	_flash_light.position = MUZZLE
 	add_child(_flash_light)
 
@@ -352,6 +353,7 @@ func _fire() -> void:
 	_flash.visible = true
 	_flash.rotation.z = randf() * TAU
 	_flash_light.light_energy = 1.5 if sup else 6.0
+	_flash_light.visible = true
 
 func _physics_process(delta: float) -> void:
 	_load_cd = maxf(0.0, _load_cd - delta)
@@ -382,6 +384,7 @@ func _process(delta: float) -> void:
 		if _flash_t <= 0.0:
 			_flash.visible = false
 			_flash_light.light_energy = 0.0
+			_flash_light.visible = false
 
 
 # ------------------------------------------------------------------ attachments
