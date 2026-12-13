@@ -12,7 +12,7 @@ const GRIP_POS := Vector3(0.0, -0.045, 0.026)
 const MUZZLE := Vector3(0.0, 0.012, -0.195)
 const RANGE := 8.0
 const COLS := 3
-const CELL := Vector2(0.125, 0.042)
+const CELL := Vector2(0.15, 0.052)
 const ENTRIES := [
 	["dummy", "DUMMY"], ["len", "LEN"], ["thepa", "THEPA"],
 	["remington", "REMINGTON"], ["m4", "M4"], ["shotgun", "SHOTGUN"],
@@ -157,7 +157,7 @@ func _build_menu() -> void:
 	var title := Label3D.new()
 	title.text = "SPAWN GUN  ·  patch v%d" % int(Engine.get_meta("patch_version", 0))
 	title.font_size = 30
-	title.pixel_size = 0.0004
+	title.pixel_size = 0.0005
 	title.modulate = Color(0.45, 0.9, 1.0)
 	title.position = Vector3(0, h * 0.5 - 0.045, 0.001)
 	_menu.add_child(title)
@@ -184,7 +184,7 @@ func _build_menu() -> void:
 		var lb := Label3D.new()
 		lb.text = e[1]
 		lb.font_size = 26
-		lb.pixel_size = 0.00036
+		lb.pixel_size = 0.00052
 		lb.position = Vector3(0, 0, 0.001)
 		cell.add_child(lb)
 		_cells[e[0]] = [cell, cm]
