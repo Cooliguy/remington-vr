@@ -1,0 +1,276 @@
+extends Node3D
+## Body storage that rides on the player:
+##   back_l / back_r  - over the shoulders, big guns (Remington, M4, shotgun), muzzle up
+##   chest_l / chest_r, hip_l / hip_r - light things (knife, mags, spawn gun), hanging down
+## Let go of something near a free slot that fits it and it snaps in; grab it there to take it out.
+## Plus the ammo pouch on the belt: grab into it for ammo that fits the gun in your other hand
+## (or the last gun you held): .30-06 round, loaded M4 mag, or a 12 ga shell.
+
+const PartScript := preload("res://game/weapons/parts/part.gd")
+const Spawn := preload("res://game/content/spawnables.gd")
+
+const BIG_GUNS := ["remington", "m4", "shotgun"]
+const SNAP_BIG := 0.32
+const SNAP_LIGHT := 0.2
+const POUCH_REACH := 0.1
+
+var player: Node3D
+var slots := {}            # name -> {"big": bool, "item": RigidBody3D, "marker": MeshInstance3D}
+var last_gun := ""
+var _saved := {}           # item -> [layer, mask]
+var _pouch: MeshInstance3D
+
+func _ready() -> void:
+	add_to_group("holsters")
+	for n in ["back_l", "back_r"]:
+		slots[n] = {"big": true, "item": null}
+	for n in ["chest_l", "chest_r", "hip_l", "hip_r"]:
+		slots[n] = {"big": false, "item": null}
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.albedo_color = Color(0.55, 0.85, 1.0, 0.28)
+	mm.no_depth_test = true
+	for n in slots:
+		var m := MeshInstance3D.new()
+		var s := SphereMesh.new()
+		s.radius = 0.045 if slots[n].big else 0.032
+		s.height = s.radius * 2.0
+		s.radial_segments = 12
+		s.rings = 6
+		m.mesh = s
+		m.material_override = mm
+		m.visible = false
+		add_child(m)
+		slots[n].marker = m
+	# belt ammo pouch
+	_pouch = MeshInstance3D.new()
+	var bx := BoxMesh.new()
+	bx.size = Vector3(0.09, 0.075, 0.045)
+	_pouch.mesh = bx
+	var pm := StandardMaterial3D.new()
+	pm.albedo_color = Color(0.2, 0.22, 0.14)
+	pm.roughness = 0.9
+	_pouch.material_override = pm
+	add_child(_pouch)
+
+func setup_hands(hands: Array) -> void:
+	for h in hands:
+		h.released.connect(_on_released.bind(h))
+		h.grabbed.connect(_on_grabbed.bind(h))
+
+# ------------------------------------------------------------------ body frame
+
+func _frame() -> Dictionary:
+	var head: Vector3 = player.head_position()
+	var cam: Basis = player.camera.global_transform.basis
+	var fwd := -cam.z
+	fwd.y = 0.0
+	if fwd.length() < 0.01:
+		fwd = Vector3.FORWARD
+	fwd = fwd.normalized()
+	var right := fwd.cross(Vector3.UP).normalized()
+	return {"head": head, "fwd": fwd, "right": right}
+
+## Where an item's grip point sits in slot n, and which way it points.
+func slot_xform(n: String, f: Dictionary = {}) -> Transform3D:
+	if f.is_empty():
+		f = _frame()
+	var head: Vector3 = f.head
+	var fwd: Vector3 = f.fwd
+	var right: Vector3 = f.right
+	var side := -1.0 if n.ends_with("_l") else 1.0
+	var pos: Vector3
+	var z: Vector3   # item +Z (= backwards from the muzzle/blade)
+	var y: Vector3   # item +Y (= top of the gun)
+	if n.begins_with("back"):
+		# grip behind the hip-line, barrel crossing up past the shoulder
+		pos = head + Vector3(0, -0.62, 0) - fwd * 0.2 + right * side * 0.1
+		z = (Vector3.DOWN + right * side * 0.38).normalized()
+		y = -fwd
+	elif n.begins_with("chest"):
+		pos = head + Vector3(0, -0.36, 0) + fwd * 0.15 + right * side * 0.1
+		z = (Vector3.UP - right * side * 0.35).normalized()
+		y = fwd
+	else:   # hips
+		pos = head + Vector3(0, -0.8, 0) + fwd * 0.02 + right * side * 0.21
+		z = Vector3.UP
+		y = fwd if side > 0 else -fwd
+	var x := y.cross(z).normalized()
+	y = z.cross(x).normalized()
+	return Transform3D(Basis(x, y, z), pos)
+
+func pouch_global(f: Dictionary = {}) -> Vector3:
+	if f.is_empty():
+		f = _frame()
+	return f.head + Vector3(0, -0.62, 0) + f.fwd * 0.14 + f.right * 0.09
+
+# ------------------------------------------------------------------ classification
+
+static func root_of(b: Node) -> Node:
+	if b and b.has_method("get_gun") and not (b.has_meta("part") and b.host == null):
+		var g = b.get_gun()
+		if g:
+			return g
+	return b
+
+func is_big(b: Node) -> bool:
+	return b.is_in_group("guns") and String(b.get_meta("gun", "")) in BIG_GUNS
+
+func is_light(b: Node) -> bool:
+	if b.has_method("put_in_sheath") or b.has_meta("light_weapon") or b.has_meta("spawn_gun"):
+		return true
+	return b.has_meta("part") and String(b.kind) == "mag" and b.host == null
+
+func is_holstered(b: Node) -> bool:
+	return b != null and b.has_meta("holstered")
+
+# ------------------------------------------------------------------ putting things away
+
+func _on_released(b: RigidBody3D, kind: String, hand: Node) -> void:
+	if not is_instance_valid(b) or kind in ["round", "control", "bolt"]:
+		return
+	var item: Node = root_of(b)
+	if not (item is RigidBody3D) or is_holstered(item):
+		return
+	# still held by the other hand (e.g. fore-end) -> not being put away
+	for h in [player.left_hand, player.right_hand]:
+		if h != hand and is_instance_valid(h.held) and root_of(h.held) == item:
+			return
+	if "sheath" in item and item.sheath != null:
+		return
+	if item.has_method("put_in_sheath"):
+		var sh := get_tree().get_first_node_in_group("sheath")
+		if sh and sh.mouth_global().distance_to(item.global_position) < 0.16:
+			return   # the knife's own sheath takes it
+	var big := is_big(item)
+	if not big and not is_light(item):
+		return
+	var at: Vector3 = hand.global_position
+	var f := _frame()
+	var best := ""
+	var bd := SNAP_BIG if big else SNAP_LIGHT
+	for n in slots:
+		if slots[n].big != big or slots[n].item != null:
+			continue
+		var d := slot_xform(n, f).origin.distance_to(at)
+		if d < bd:
+			bd = d
+			best = n
+	if best != "":
+		call_deferred("store", item, best)
+
+func store(item: RigidBody3D, n: String) -> void:
+	if not is_instance_valid(item) or slots[n].item != null:
+		return
+	slots[n].item = item
+	item.set_meta("holstered", n)
+	_saved[item] = [item.collision_layer, item.collision_mask]
+	item.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+	item.freeze = true
+	item.collision_layer = 0
+	item.collision_mask = 0
+	item.linear_velocity = Vector3.ZERO
+	item.angular_velocity = Vector3.ZERO
+	_place(n)
+	var sfx := get_tree().get_first_node_in_group("sfx")
+	if sfx:
+		sfx.play("plastic", item.global_position, -10.0, 0.8)
+
+## Called by a hand right before it grabs something: frees it if it's in a slot.
+func unholster(b: Node) -> void:
+	var item: Node = root_of(b)
+	if not is_holstered(item):
+		return
+	var n := String(item.get_meta("holstered"))
+	item.remove_meta("holstered")
+	slots[n].item = null
+	var lm: Array = _saved.get(item, [2, 1 | 2 | 4])
+	_saved.erase(item)
+	item.collision_layer = lm[0]
+	item.collision_mask = lm[1]
+	item.freeze = false
+
+func _on_grabbed(b: RigidBody3D, kind: String, _hand: Node) -> void:
+	if kind == "round":
+		return
+	var item: Node = root_of(b)
+	if is_instance_valid(item) and item.is_in_group("guns"):
+		last_gun = String(item.get_meta("gun", ""))
+
+# ------------------------------------------------------------------ ammo pouch
+
+## A hand closed on the pouch: spawn ammo for the gun in the other hand. Returns true if it did.
+func pouch_take(hand: Node, palm: Vector3) -> bool:
+	if palm.distance_to(pouch_global()) > POUCH_REACH:
+		return false
+	var gun := last_gun
+	var other = player.left_hand if hand == player.right_hand else player.right_hand
+	if other and is_instance_valid(other.held):
+		var r = root_of(other.held)
+		if r.is_in_group("guns"):
+			gun = String(r.get_meta("gun", ""))
+	var id := "round"
+	match gun:
+		"m4":
+			id = "mag"
+		"shotgun":
+			id = "shell12"
+	var main := get_parent()
+	var it: Node3D = Spawn.spawn(id, main, Transform3D(hand.global_transform.basis, palm))
+	if it == null:
+		return false
+	var sfx := get_tree().get_first_node_in_group("sfx")
+	if sfx:
+		sfx.play("plastic", palm, -12.0, 1.2)
+	return true
+
+# ------------------------------------------------------------------ following the body
+
+func _place(n: String, f: Dictionary = {}) -> void:
+	var item: RigidBody3D = slots[n].item
+	if not is_instance_valid(item):
+		slots[n].item = null
+		return
+	var xf := slot_xform(n, f)
+	var off := Transform3D()
+	if item.has_method("grip_local"):
+		off = item.grip_local().affine_inverse()
+	item.global_transform = xf * off
+	PartScript.sync_frozen(item)
+
+func _follow() -> void:
+	if player == null:
+		return
+	var f := _frame()
+	for n in slots:
+		if slots[n].item != null:
+			_place(n, f)
+	_pouch.global_transform = Transform3D(Basis.looking_at(f.fwd, Vector3.UP), pouch_global(f))
+
+func _physics_process(_delta: float) -> void:
+	_follow()
+
+func _process(_delta: float) -> void:
+	_follow()
+	# ghost markers for the free slots that fit what you're holding
+	var f := _frame()
+	var showing := {}
+	for h in [player.left_hand, player.right_hand]:
+		if h == null or not is_instance_valid(h.held) or h.held_kind == "round":
+			continue
+		var item: Node = root_of(h.held)
+		var big := is_big(item)
+		if not big and not is_light(item):
+			continue
+		for n in slots:
+			if slots[n].big == big and slots[n].item == null:
+				var d := slot_xform(n, f).origin.distance_to(h.global_position)
+				showing[n] = minf(showing.get(n, 9.0), d)
+	for n in slots:
+		var m: MeshInstance3D = slots[n].marker
+		m.visible = showing.has(n) and showing[n] < 0.6
+		if m.visible:
+			m.global_position = slot_xform(n, f).origin
+			var near: bool = showing[n] < (SNAP_BIG if slots[n].big else SNAP_LIGHT)
+			m.scale = Vector3.ONE * (1.35 if near else 1.0)

@@ -45,8 +45,8 @@ func _follow() -> void:
 		fwd = Vector3.FORWARD
 	fwd = fwd.normalized()
 	var right := fwd.cross(Vector3.UP).normalized()
-	# chest: 42 cm below the eyes, a bit forward, left of centre
-	var pos := head + Vector3(0, -0.42, 0) + fwd * 0.12 - right * 0.08
+	# lower chest / belly: 54 cm below the eyes, a bit forward, left of centre
+	var pos := head + Vector3(0, -0.54, 0) + fwd * 0.13 - right * 0.05
 	# blade down (knife -Z = world down), edge forward-ish, tilted so the handle leans to the right hand
 	var b := Basis.looking_at(Vector3.DOWN, fwd)
 	b = Basis(fwd, deg_to_rad(-25.0)) * b

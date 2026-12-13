@@ -8,6 +8,7 @@ const Sfx := preload("res://game/fx/sfx.gd")
 const Player := preload("res://game/core/xr_player.gd")
 const Spawn := preload("res://game/content/spawnables.gd")
 const Sheath := preload("res://game/weapons/knife/sheath.gd")
+const Holsters := preload("res://game/core/holsters.gd")
 var sheath: Node3D
 
 var world: Node3D
@@ -47,6 +48,11 @@ func _ready() -> void:
 	player.global_position = Vector3(0, 0, 0)
 
 	_spawn_start_props()
+	var holsters := Holsters.new()
+	holsters.name = "Holsters"
+	holsters.player = player
+	add_child(holsters)
+	holsters.setup_hands([player.left_hand, player.right_hand])
 	sheath = Sheath.new()
 	sheath.name = "Sheath"
 	sheath.player = player

@@ -393,6 +393,7 @@ func _run() -> void:
 	await _knife_tests()
 	await _crew_tests()
 	await _shotgun_tests()
+	await _holster_tests()
 
 	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
@@ -938,5 +939,66 @@ func _shotgun_tests() -> void:
 	await frames(10)
 	check("SG: swinging the barrels up by hand latches them", sg.latched, "ang=%.1f" % rad_to_deg(sg.ang))
 	lc.floats["grip"] = 0.0
+	rc.floats["grip"] = 0.0
+	await frames(5)
+
+# ======================================================================= holsters + ammo pouch
+func _holster_tests() -> void:
+	var hm := get_tree().get_first_node_in_group("holsters")
+	check("holsters exist", hm != null)
+	if hm == null:
+		return
+	var m4: RigidBody3D = null
+	for g in get_tree().get_nodes_in_group("guns"):
+		if g.get_meta("gun", "") == "m4":
+			m4 = g
+	var rc: Node3D = player.right_ctrl
+	var lc: Node3D = player.left_ctrl
+	var rh: RigidBody3D = player.right_hand
+	var lh: RigidBody3D = player.left_hand
+	rh.release(); lh.release()
+	rc.floats["grip"] = 0.0; lc.floats["grip"] = 0.0
+	await frames(5)
+	rc.global_transform = m4.global_transform * m4.grip_local()
+	rh.snap_to_controller()
+	await frames(3)
+	rc.floats["grip"] = 1.0
+	await frames(3)
+	check("HOL: grab M4", rh.held == m4, str(rh.held))
+	var slot: Vector3 = hm.slot_xform("back_r").origin
+	var p0: Vector3 = rc.global_position
+	for k in 20:
+		rc.global_position = p0.lerp(slot, (k + 1) / 20.0)
+		await frames(1)
+	await frames(10)
+	rc.floats["grip"] = 0.0
+	await frames(6)
+	check("HOL: M4 goes on the back (right shoulder)", m4.has_meta("holstered") and hm.slots["back_r"].item == m4, "meta=%s hand->slot=%.2f" % [m4.get_meta("holstered", ""), rh.global_position.distance_to(slot)])
+	await shot("21_back_holster", player.head_position() + Vector3(1.0, 0.1, 0.6), hm.slot_xform("back_r").origin)
+	# reach back over the shoulder and draw it
+	rc.global_position = hm.slot_xform("back_r").origin
+	rh.snap_to_controller()
+	await frames(4)
+	rc.floats["grip"] = 1.0
+	await frames(4)
+	check("HOL: draw the M4 off the back", rh.held == m4 and not m4.has_meta("holstered") and hm.slots["back_r"].item == null, "held=%s" % rh.held)
+	# pouch: right hand has the M4 -> left hand pulls a loaded mag from the belt
+	lc.global_position = hm.pouch_global()
+	lh.snap_to_controller()
+	await frames(3)
+	lc.floats["grip"] = 1.0
+	await frames(8)
+	var got = lh.held
+	check("HOL: pouch gives an M4 mag for the M4", got != null and got.has_meta("part") and got.kind == "mag", str(got))
+	# put that mag on the left hip
+	var hip: Vector3 = hm.slot_xform("hip_l").origin
+	var q0: Vector3 = lc.global_position
+	for k in 15:
+		lc.global_position = q0.lerp(hip, (k + 1) / 15.0)
+		await frames(1)
+	await frames(8)
+	lc.floats["grip"] = 0.0
+	await frames(6)
+	check("HOL: mag stored on the hip", got != null and is_instance_valid(got) and got.has_meta("holstered"), str(got.get_meta("holstered", "") if is_instance_valid(got) else "gone"))
 	rc.floats["grip"] = 0.0
 	await frames(5)

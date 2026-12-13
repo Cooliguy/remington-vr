@@ -377,15 +377,22 @@ func _physics_process(delta: float) -> void:
 		_fade = minf(1.0, _fade + delta * 3.0)
 		visual.scale = Vector3.ONE * HAND_SCALE * (0.6 + 0.4 * _fade)
 
-func try_grab() -> void:
+func try_grab(skip_pouch := false) -> void:
 	if held:
 		return
 	var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.015))
+	var hm := get_tree().get_first_node_in_group("holsters")
+	# 0) belt ammo pouch: makes a fresh round / mag / shell, then we close on it
+	if hm and not skip_pouch and hm.pouch_take(self, palm):
+		_grab_after_spawn()
+		return
 	# 1) special grab points (gun grip / fore-end / bolt handle / parts / controls)
 	var best_area: Area3D = _best_area(palm)
 	if best_area:
 		var gun: RigidBody3D = best_area.get_meta("owner")
 		var kind := String(best_area.get_meta("grab_point"))
+		if hm:
+			hm.unholster(gun)
 		if gun.has_method("before_grab"):
 			gun.before_grab(self, kind)
 		held = gun
@@ -418,6 +425,8 @@ func try_grab() -> void:
 	var best_body: RigidBody3D = _best_body(palm)
 	if best_body == null:
 		return
+	if hm:
+		hm.unholster(best_body)
 	held = best_body
 	held_kind = "body"
 	add_collision_exception_with(best_body)
@@ -483,6 +492,12 @@ func _make_joint(body: RigidBody3D) -> void:
 	j.node_b = j.get_path_to(body)
 	joint = j
 	_held_offset = global_transform.affine_inverse() * body.global_transform
+
+func _grab_after_spawn() -> void:
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not held and _grip_down:
+		try_grab(true)
 
 func release() -> void:
 	if held == null:
