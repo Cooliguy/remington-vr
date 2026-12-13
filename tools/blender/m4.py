@@ -21,10 +21,22 @@ def build_m4(coll_name="M4"):
     lo.append(finish(extrude("lower_body", [(0.0, -0.016), (0.172, -0.016), (0.172, 0.016), (0.192, 0.016), (0.192, -0.036),
         (0.16, -0.04), (0.092, -0.04), (0.09, -0.078), (0.094, -0.086), (0.004, -0.086), (0.008, -0.078), (0.006, -0.03),
         (0.0, -0.026)], -0.013, 0.013, ANOD, C), 0.0009))
-    lo.append(finish(box("magwell_flare", (0.03, 0.006, 0.092), (0, -0.083, 0.049), ANOD, C), 0.0009))
-    # trigger guard
-    lo.append(finish(box("tg_front", (0.008, 0.02, 0.005), (0, -0.05, 0.097), ANOD, C)))
-    lo.append(finish(box("tg_bottom", (0.008, 0.004, 0.058), (0, -0.059, 0.124), ANOD, C)))
+    # magwell: flares out toward the bottom (the classic "funnel"), front face raked
+    mw = []
+    for i in range(9):
+        u = i / 8
+        y = -0.04 - 0.05 * u
+        fl = (max(0.0, (u - 0.55) / 0.45)) ** 2
+        hxm = 0.0131 + 0.0042 * fl
+        front = 0.045 + 0.003 * u + 0.004 * fl
+        back = 0.045 + 0.001 * u + 0.002 * fl
+        mw.append(hsec(0, 0.049 - 0.001 * u, hxm, front, back, y, 32, 0.22))
+    lo.append(finish(loft("magwell", mw, ANOD, C), 0.0007, 2, 45))
+    lo.append(box("magwell_mouth", (0.024, 0.001, 0.077), (0, -0.0902, 0.049), DARK, C))
+    # trigger guard: a real swept loop from the front of the trigger well to the grip
+    tg = [(0.0, -0.0395, 0.0935), (0.0, -0.05, 0.095), (0.0, -0.056, 0.099), (0.0, -0.0588, 0.106), (0.0, -0.0595, 0.118),
+          (0.0, -0.0595, 0.132), (0.0, -0.0585, 0.145), (0.0, -0.055, 0.153), (0.0, -0.049, 0.158), (0.0, -0.044, 0.16)]
+    lo.append(finish(_sweep("trigger_guard", tg, [(0.0048, 0.0021)] * len(tg), ANOD, C, 12, 0.45), 0.0))
     # A2 pistol grip: lofted horizontal slices, raked back, with the finger swell on the front strap
     gs = []
     NY = 16
@@ -41,26 +53,32 @@ def build_m4(coll_name="M4"):
     lo.append(finish(lathe("buffer_tube", [(0.192, 0.0145), (0.41, 0.0145)], ANOD, C, 24), 0.0006))
     lo.append(finish(lathe("castle_nut", [(0.193, 0.0175), (0.203, 0.0175)], STEEL, C, 10), 0.0006))
     lo.append(box("end_plate", (0.03, 0.04, 0.003), (0, -0.002, 0.1915), STEEL, C))
-    # collapsible stock: lofted rounded sections, cheek line, deep toe at the butt
-    TOP = [(0.235, 0.0135), (0.3, 0.0185), (0.44, 0.0095), (0.452, 0.006)]
-    BOT = [(0.235, -0.0185), (0.3, -0.028), (0.395, -0.033), (0.42, -0.07), (0.436, -0.098), (0.452, -0.1)]
-    ss = []
-    for i in range(29):
-        z = 0.235 + (0.452 - 0.235) * i / 28
-        tp, bt = interp(TOP, z), interp(BOT, z)
-        hx = 0.0185 if z < 0.4 else 0.0185 - (z - 0.4) * 0.06
-        ss.append(rsec(0, (tp + bt) / 2, hx, (tp - bt) / 2, z, 24, 0.32))
-    lo.append(finish(loft("stock", ss, POLY, C), 0.0))
+    # M4 collapsible stock: rides on the buffer tube; rounded top around the tube, keel underneath
+    # that sweeps down to a tall butt; release lever + sling slot; ribbed rubber pad.
+    S_TOP = [(0.288, 0.0195), (0.3, 0.0215), (0.36, 0.0225), (0.44, 0.0205), (0.452, 0.019)]
+    S_BOT = [(0.288, -0.0195), (0.3, -0.023), (0.335, -0.03), (0.37, -0.052), (0.41, -0.082), (0.44, -0.097), (0.452, -0.1)]
+    S_HX = [(0.288, 0.0185), (0.3, 0.0192), (0.34, 0.0178), (0.4, 0.0172), (0.452, 0.0182)]
+    def stock_sec(z, grow=0.0):
+        return _osec(interp(S_TOP, z) + grow, interp(S_BOT, z) - grow, interp(S_HX, z) + grow, z, 0.85, 0.4, 32)
+    lo.append(finish(loft("stock", [stock_sec(0.288 + (0.452 - 0.288) * i / 30) for i in range(31)], POLY, C), 0.0))
+    # side flats (moulded recesses) on the keel
     for s_ in (-1, 1):
-        for k in range(5):
-            lo.append(finish(box("stock_vent", (0.0025, 0.006, 0.017), (0.0178 * s_, 0.0, 0.262 + k * 0.026), DARK, C), 0.0006))
-    lo.append(finish(lathe("stock_collar", [(0.236, 0.0158), (0.25, 0.0158)], POLY, C, 20), 0.0006))
-    lo.append(finish(box("stock_lever", (0.011, 0.008, 0.045), (0, -0.0315, 0.29), POLY, C)))
-    bps = [rsec(0, -0.047, 0.0175, 0.057, 0.4505, 24, 0.35), rsec(0, -0.047, 0.0185, 0.059, 0.453, 24, 0.35),
-           rsec(0, -0.047, 0.0185, 0.059, 0.459, 24, 0.35), rsec(0, -0.047, 0.016, 0.056, 0.461, 24, 0.35)]
-    lo.append(finish(loft("butt_pad", bps, RUBBER, C), 0.0))
-    for k in range(9):
-        lo.append(box("butt_groove", (0.03, 0.0016, 0.002), (0, -0.0 - 0.012 * k, 0.4615), DARK, C))
+        rec = []
+        for i in range(7):
+            z = 0.35 + 0.08 * i / 6
+            yc = (interp(S_BOT, z) + 0.002) * 0.5 - 0.004
+            hy_ = max(0.004, (0.0 - interp(S_BOT, z)) * 0.32)
+            rec.append(rsec(s_ * (interp(S_HX, z) - 0.0003), yc, 0.0008, hy_, z, 16, 0.3))
+        lo.append(finish(loft("stock_recess", rec, POLY, C), 0.0))
+    lo.append(finish(lathe("stock_collar", [(0.284, 0.0158), (0.284, 0.0188), (0.292, 0.0188)], POLY, C, 24), 0.0005))
+    lo.append(finish(box("stock_lever", (0.009, 0.007, 0.036), (0, -0.0255, 0.315), POLY, C), 0.0012))
+    lo.append(box("sling_slot", (0.04, 0.012, 0.004), (0, -0.07, 0.425), DARK, C))
+    last = stock_sec(0.452)
+    pad = [[(x, y, 0.4515) for x, y, _ in last], [(x * 1.05, y * 1.0 + (0.0012 if y > 0 else -0.0012), 0.454) for x, y, _ in last],
+           [(x * 1.05, y + (0.0012 if y > 0 else -0.0012), 0.461) for x, y, _ in last], [(x * 0.96, y * 0.97, 0.4635) for x, y, _ in last]]
+    lo.append(finish(loft("butt_pad", pad, RUBBER, C), 0.0006))
+    for k in range(10):
+        lo.append(box("butt_groove", (0.034, 0.0015, 0.0018), (0, 0.012 - 0.011 * k, 0.4637), DARK, C))
     # receiver pin bosses, trigger/hammer pins, mag-catch fence, magwell lip
     for z_, y_ in ((0.008, -0.02), (0.18, -0.012)):
         lo.append(finish(cyl_x("pin_boss", 0.0068, -0.0138, 0.0138, y_, z_, ANOD, C, 18), 0.0005))
@@ -68,9 +86,7 @@ def build_m4(coll_name="M4"):
         lo.append(cyl_x("fcg_pin", 0.0022, -0.0136, 0.0136, -0.028, z_, STEEL, C, 10))
     for z_ in (0.062, 0.088):
         lo.append(finish(box("mag_fence", (0.003, 0.012, 0.003), (0.0145, -0.03, z_), ANOD, C), 0.0006))
-    lo.append(finish(box("magwell_lip", (0.034, 0.005, 0.097), (0, -0.0885, 0.049), ANOD, C), 0.0012))
     lo.append(finish(box("bc_guard", (0.004, 0.006, 0.02), (-0.0145, -0.012, 0.104), ANOD, C), 0.0005))
-    lo.append(cyl_x("sling_loop", 0.004, -0.012, 0.012, -0.035, 0.425, STEEL, C, 8))
     # controls (non-moving decoration)
     lo.append(cyl_x("mag_release", 0.0045, 0.013, 0.0165, -0.03, 0.075, STEEL, C, 12))
     lo.append(finish(box("bolt_catch", (0.003, 0.016, 0.008), (-0.0145, -0.022, 0.104), STEEL, C)))
@@ -94,13 +110,23 @@ def build_m4(coll_name="M4"):
 
     # ---------------------------------------------------------------- upper receiver
     up = []
-    up.append(finish(extrude("upper_body", [(0.0, 0.016), (0.0, -0.016), (0.178, -0.016), (0.178, 0.016)], -0.014, 0.014, ANOD, C), 0.001))
-    up.append(finish(box("rail_base", (0.022, 0.008, 0.178), (0, 0.02, 0.089), ANOD, C), 0.0006))
+    up.append(finish(loft("upper_body", [_osec(0.0165, -0.016, 0.014 - (0.0012 if z > 0.17 else 0.0), z, 0.3, 0.32, 32)
+                                         for z in (0.0, 0.004, 0.17, 0.178)], ANOD, C), 0.0008, 2, 50))
+    # MIL-STD-1913 profile: dovetail with 45-degree flanks, recoil slots between the teeth
+    def rail_prof(z, top):
+        pts = [(-0.0105, 0.0165), (0.0105, 0.0165), (0.0105, 0.0185), (0.0082, 0.021), (0.0105, 0.0235), (0.0105, top - 0.0007),
+               (0.0098, top), (-0.0098, top), (-0.0105, top - 0.0007), (-0.0105, 0.0235), (-0.0082, 0.021), (-0.0105, 0.0185)]
+        return [(x, y, z) for x, y in pts]
+    up.append(finish(loft("rail_base", [rail_prof(0.001, 0.0248), rail_prof(0.177, 0.0248)], ANOD, C), 0.0003, 1, 60))
     for k in range(17):
-        up.append(finish(box("rail_tooth", (0.021, 0.0045, 0.0053), (0, 0.0262, 0.006 + k * 0.01), ANOD, C), 0.0004))
+        z0 = 0.0035 + k * 0.01
+        up.append(finish(loft("rail_tooth", [rail_prof(z0, 0.0285), rail_prof(z0 + 0.0053, 0.0285)], ANOD, C), 0.0003, 1, 60))
     up.append(box("eject_port", (0.002, 0.014, 0.058), (0.0139, 0.002, 0.092), DARK, C))
     up.append(finish(box("dust_cover", (0.0015, 0.016, 0.062), (0.0152, 0.002, 0.092), ANOD, C), 0.0003))
-    fa = lathe("forward_assist", [(0.13, 0.0072), (0.168, 0.0072), (0.17, 0.0055), (0.176, 0.0055)], ANOD, C, 14, cx=0.0175, cy=0.006)
+    fah = [_osec(0.0125, -0.002, 0.0045 + 0.0035 * min(1.0, (z - 0.118) / 0.02), z, 0.9, 0.9, 20, cx=0.0118 + 0.0035 * min(1.0, (z - 0.118) / 0.02))
+           for z in (0.118, 0.124, 0.13, 0.15, 0.166)]
+    up.append(finish(loft("fa_housing", fah, ANOD, C), 0.0006))
+    fa = lathe("forward_assist", [(0.166, 0.0062), (0.172, 0.0062), (0.173, 0.0066), (0.178, 0.0066), (0.178, 0.0)], ANOD, C, 20, cx=0.0153, cy=0.0053)
     up.append(finish(fa, 0.0005))
     up.append(finish(box("deflector", (0.008, 0.012, 0.016), (0.017, 0.008, 0.128), ANOD, C)))
     up.append(cyl_z("dc_hinge", 0.0016, 0.06, 0.124, 0.0148, -0.0135, STEEL, C, 8))
@@ -130,9 +156,10 @@ def build_m4(coll_name="M4"):
         bp.append(finish(lathe(name + "_tube", prof, STEEL, C, 20, caps=False), 0.0))
         bp.append(finish(lathe(name + "_delta", [(-0.004, 0.026), (-0.008, 0.0305), (-0.02, 0.0305), (-0.022, 0.027)], ANOD, C, 24), 0.0005))
         def ribs(i, a):
-            return 1.0 if i % 2 == 0 else 0.93
-        bp.append(finish(lathe(name + "_handguard", [(-0.022, 0.0265), (-0.026, 0.0275), (hg_end + 0.004, 0.0275), (hg_end, 0.0265)], POLY, C, 36, radial=ribs), 0.0008))
-        bp.append(finish(lathe(name + "_hgcap", [(hg_end, 0.0275), (hg_end - 0.007, 0.0275)], STEEL, C, 20), 0.0005))
+            return 0.952 + 0.048 * abs(math.cos(a * 9.0)) ** 0.35
+        hgp = [(-0.022, 0.0255), (-0.025, 0.0272), (-0.03, 0.028)] + \
+              [(-0.03 + (hg_end + 0.008 + 0.03) * k / 6, 0.028 - 0.0012 * k / 6) for k in range(1, 7)] + [(hg_end + 0.004, 0.0268), (hg_end, 0.0258)]
+        bp.append(finish(lathe(name + "_handguard", hgp, POLY, C, 72, radial=ribs), 0.0))
         # front sight base (A-frame) + gas block ring + bayonet lug
         bp.append(finish(lathe(name + "_gasblock", [(fsb + 0.012, 0.0135), (fsb - 0.012, 0.0135)], STEEL, C, 18), 0.0006))
         f = fsb
@@ -178,16 +205,26 @@ def build_m4(coll_name="M4"):
     parts["ChargingHandle"] = ch
 
     # ---------------------------------------------------------------- magazine (top centre = anchor)
-    mg = [finish(extrude("mag_body", [(0.012, -0.014), (0.086, -0.014), (0.086, -0.03), (0.082, -0.11), (0.058, -0.196),
-        (-0.016, -0.196), (0.002, -0.11), (0.012, -0.03)], -0.0112, 0.0112, MAGM, C), 0.0016, 3)]
-    mg.append(finish(extrude("mag_floor", [(0.062, -0.194), (-0.02, -0.194), (-0.023, -0.205), (0.064, -0.205)], -0.0128, 0.0128, POLY, C), 0.0012))
-    for s in (-1, 1):
-        for k in range(3):
-            mg.append(box("mag_rib", (0.0015, 0.06, 0.004), (0.0113 * s, -0.08 - k * 0.0, 0.025 + k * 0.022), MAGM, C))
+    # spine curves forward as it goes down (30-round STANAG)
+    NM = 18
+    mpath, mfore = [], []
+    for i in range(NM + 1):
+        u = i / NM
+        y = -0.014 - 0.18 * u
+        z = 0.049 - 0.045 * max(0.0, u - 0.1) ** 1.6 / 0.9 ** 1.6
+        mpath.append((0.0, y, z))
+    for i in range(NM + 1):
+        a_ = Vector(mpath[max(i - 1, 0)]); b_ = Vector(mpath[min(i + 1, NM)])
+        t_ = (b_ - a_).normalized()
+        mfore.append(t_.cross(Vector((1, 0, 0))).normalized())
+    mg = [finish(_sweep("mag_body", mpath, [(0.0112, 0.0355)] * (NM + 1), MAGM, C, 28, 0.18), 0.0)]
+    # polymer floorplate: wraps the bottom, slightly bigger, with a toe at the front
+    e0 = Vector(mpath[-1]); tl = (Vector(mpath[-1]) - Vector(mpath[-2])).normalized()
+    fp = [tuple(e0 - tl * 0.004), tuple(e0 + tl * 0.002), tuple(e0 + tl * 0.009)]
+    mg.append(finish(_sweep("mag_floor", fp, [(0.0126, 0.0385), (0.0128, 0.0392), (0.0122, 0.0378)], POLY, C, 28, 0.2), 0.0007))
     for s_ in (-1, 1):
         mg.append(finish(box("feed_lip", (0.004, 0.006, 0.05), (0.0085 * s_, -0.012, 0.038), MAGM, C), 0.0006))
     mg.append(finish(box("follower", (0.017, 0.004, 0.064), (0, -0.017, 0.05), FOLLOW, C), 0.0008))
-    mg.append(finish(box("mag_spine", (0.012, 0.004, 0.004), (0, -0.07, 0.0885), MAGM, C), 0.0006))
     mag = join("Magazine", mg, C)
     set_origin(mag, (0, -0.014, 0.05))
     parts["Magazine"] = mag
