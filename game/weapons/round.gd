@@ -6,12 +6,15 @@ const MODEL := preload("res://game/weapons/remington700/remington700.glb")
 const LENGTH := 0.0712
 const M4_MODEL := preload("res://game/weapons/m4/m4.glb")
 const LEN_556 := 0.057
+const SG_MODEL := preload("res://game/weapons/shotgun/shotgun.glb")
+const LEN_12 := 0.07
 
 static var _round_mesh: Mesh = null
 static var _round_mesh_556: Mesh = null
+static var _shell_meshes := {}
 
 var spent := false
-var caliber := "3006"   # "3006" | "556"
+var caliber := "3006"   # "3006" | "556" | "12ga"
 var held_by: Node = null
 var _landed := false
 
@@ -27,16 +30,19 @@ func _ready() -> void:
 	angular_damp = 0.4
 	contact_monitor = true
 	max_contacts_reported = 1
-	var L := LEN_556 if caliber == "556" else LENGTH
+	var L := LEN_556 if caliber == "556" else (LEN_12 if caliber == "12ga" else LENGTH)
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
-	cap.radius = 0.0049 if caliber == "556" else 0.0062
-	cap.height = L * (0.78 if spent else 1.0)
+	cap.radius = 0.0049 if caliber == "556" else (0.0112 if caliber == "12ga" else 0.0062)
+	cap.height = L * (0.78 if spent and caliber != "12ga" else 1.0)
 	cs.shape = cap
 	cs.basis = Basis(Vector3.RIGHT, PI * 0.5)
 	add_child(cs)
 	var mi := MeshInstance3D.new()
-	if caliber == "556":
+	if caliber == "12ga":
+		mass = 0.04
+		mi.mesh = get_shell_mesh(spent)   # centred, crimp towards -Z
+	elif caliber == "556":
 		mass = 0.012
 		mi.mesh = get_556_mesh()   # centred, tip towards -Z
 		if spent:
@@ -67,6 +73,22 @@ static func get_round_mesh() -> Mesh:
 					_round_mesh = c.mesh
 		inst.free()
 	return _round_mesh
+
+static func get_shell_mesh(is_spent: bool) -> Mesh:
+	var key := "Shell12Spent" if is_spent else "Shell12"
+	if not _shell_meshes.has(key):
+		var inst := SG_MODEL.instantiate()
+		var n := inst.find_child(key, true, false)
+		var m: Mesh = null
+		if n is MeshInstance3D:
+			m = n.mesh
+		elif n:
+			for c in n.get_children():
+				if c is MeshInstance3D:
+					m = c.mesh
+		_shell_meshes[key] = m
+		inst.free()
+	return _shell_meshes[key]
 
 static func get_556_mesh() -> Mesh:
 	if _round_mesh_556 == null:

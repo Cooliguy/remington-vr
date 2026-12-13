@@ -23,7 +23,7 @@ LOOKS = {
     "cord_olive": dict(base=(0.115, 0.135, 0.068), wear=(0.17, 0.18, 0.11), rough=(0.92, 0.85), metal=(0.0, 0.0), var=0.25, wear_amt=0.5, bump=(150, 1.00, "cord")),
     "cord_black": dict(base=(0.014, 0.014, 0.014), wear=(0.04, 0.04, 0.04), rough=(0.85, 0.75), metal=(0.0, 0.0), var=0.2, wear_amt=0.6, bump=(150, 1.00, "cord")),
     "kydex":     dict(base=(0.018, 0.018, 0.019), wear=(0.06, 0.06, 0.063), rough=(0.48, 0.38), metal=(0.0, 0.0), var=0.1, wear_amt=0.8, bump=(600, 0.18, "stipple")),
-    "walnut":    dict(base=(0.13, 0.05, 0.022), wear=(0.22, 0.1, 0.045), rough=(0.36, 0.3), metal=(0.0, 0.0), var=0.22, wear_amt=0.4, bump=(120, 0.2, "grain"), figure=((0.035, 0.012, 0.006), 38.0)),
+    "walnut":    dict(base=(0.13, 0.05, 0.022), wear=(0.22, 0.1, 0.045), rough=(0.36, 0.3), metal=(0.0, 0.0), var=0.22, wear_amt=0.4, bump=(120, 0.2, "grain"), figure=((0.05, 0.017, 0.008), 24.0)),
     "walnut_check": dict(base=(0.08, 0.03, 0.014), wear=(0.12, 0.05, 0.025), rough=(0.6, 0.5), metal=(0.0, 0.0), var=0.15, wear_amt=0.3, bump=(520, 0.9, "checker")),
     "casehard":  dict(base=(0.3, 0.28, 0.3), wear=(0.55, 0.55, 0.56), rough=(0.28, 0.2), metal=(1.0, 1.0), var=0.08, wear_amt=0.7, bump=(520, 0.18, "engrave"),
                       mottle=[(0.2, 0.2, 0.21), (0.05, 0.08, 0.15), (0.3, 0.3, 0.31), (0.2, 0.14, 0.08), (0.12, 0.11, 0.13), (0.36, 0.35, 0.34)]),
@@ -100,11 +100,11 @@ def build_look(m, look_name, mask_img):
         fcol, fsc = L["figure"]
         wv = _n(nt, "ShaderNodeTexWave", (-400, 900), wave_type="BANDS", bands_direction="Z")
         wv.inputs["Scale"].default_value = fsc
-        wv.inputs["Distortion"].default_value = 6.0
+        wv.inputs["Distortion"].default_value = 11.0
         wv.inputs["Detail"].default_value = 4.0
         nt.links.new(tc.outputs["Object"], wv.inputs["Vector"])
         fm = _n(nt, "ShaderNodeMix", (-200, 900), data_type="RGBA")
-        nt.links.new(_math(nt, "MULTIPLY", _math(nt, "POWER", wv.outputs["Fac"], 2.2), 0.85, clamp=True), fm.inputs["Factor"])
+        nt.links.new(_math(nt, "MULTIPLY", _math(nt, "POWER", wv.outputs["Fac"], 3.0), 0.6, clamp=True), fm.inputs["Factor"])
         fc = _n(nt, "ShaderNodeRGB", (-400, 1100)); fc.outputs[0].default_value = (*fcol, 1)
         nt.links.new(col, fm.inputs[6]); nt.links.new(fc.outputs[0], fm.inputs[7])
         col = fm.outputs[2]

@@ -16,6 +16,8 @@ const BANKS := {
 	"m4_shot": ["m4_shot", "m4_shotb"], "m4_mag_in": ["m4_mag_in"], "m4_mag_out": ["m4_mag_out"],
 	"m4_rack": ["m4_rack"], "m4_ch_return": ["m4_ch_return"], "m4_dry": ["m4_dry"],
 	"m4_safety": ["m4_safety", "m4_safety_off"],
+	"sg_shot": ["sg_shot", "sg_shotb"], "sg_load": ["sg_load"], "sg_dry": ["sg_dry"],
+	"sg_open": ["sg_open"], "sg_close": ["sg_close"],
 }
 ## old synthesized sounds still used where no recording fits
 const LEGACY := {

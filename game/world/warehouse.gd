@@ -8,6 +8,7 @@ const CRATE_TEX := preload("res://game/textures/crate.png")
 const SIZE := Vector3(36, 9, 36)
 var bench_top := Vector3(0, 0.9, -0.85)
 var bench2_top := Vector3(2.1, 0.9, -0.85)   # M4 bench
+var bench3_top := Vector3(-2.1, 0.9, -0.85)  # shotgun bench
 
 func _ready() -> void:
 	_environment()
@@ -32,7 +33,7 @@ func _ready() -> void:
 	_static_box("Step2", Vector3(2, 1.0, 2), Vector3(8, 0.5, 4), concrete)
 	# bench (rifle + rounds go here)
 	var wood := _plain(Color(0.45, 0.32, 0.2), 0.7)
-	for top in [bench_top, bench2_top]:
+	for top in [bench_top, bench2_top, bench3_top]:
 		_static_box("BenchTop", Vector3(1.8, 0.06, 0.7), top - Vector3(0, 0.03, 0), wood)
 		for x in [-0.8, 0.8]:
 			for z in [-0.28, 0.28]:

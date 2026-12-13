@@ -392,6 +392,7 @@ func _run() -> void:
 	await _m4_tests()
 	await _knife_tests()
 	await _crew_tests()
+	await _shotgun_tests()
 
 	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
@@ -795,3 +796,125 @@ func _crew_tests() -> void:
 	for g in main.blood._green:
 		greens += g
 	check("Len bleeds green", greens > 5, "green drops=%d" % greens)
+
+# ======================================================================= double barrel
+func _shotgun_tests() -> void:
+	var sg: RigidBody3D = null
+	for g in get_tree().get_nodes_in_group("guns"):
+		if g.get_meta("gun", "") == "shotgun":
+			sg = g
+	check("shotgun on its bench", sg != null)
+	if sg == null:
+		return
+	var shells: Array[Node] = []
+	for n in main.get_children():
+		if n.has_meta("round") and n.caliber == "12ga":
+			shells.append(n)
+	check("8 shells by the shotgun", shells.size() == 8, str(shells.size()))
+	var sp: Vector3 = sg.global_position
+	await shot("19_shotgun_bench", sp + Vector3(0.35, 0.4, 0.7), sp + Vector3(0.0, -0.05, 0.0))
+	var rc: Node3D = player.right_ctrl
+	var lc: Node3D = player.left_ctrl
+	var rh: RigidBody3D = player.right_hand
+	var lh: RigidBody3D = player.left_hand
+	rh.release(); lh.release()
+	rc.floats["grip"] = 0.0; lc.floats["grip"] = 0.0; rc.floats["trigger"] = 0.0
+	await frames(5)
+	rc.global_transform = sg.global_transform * sg.grip_local()
+	rh.snap_to_controller()
+	await frames(3)
+	rc.floats["grip"] = 1.0
+	await frames(3)
+	check("SG: grab the wrist", rh.held == sg and rh.held_kind == "grip", "%s %s" % [rh.held, rh.held_kind])
+	var hold := Vector3(-2.0, 1.35, -0.2)
+	var level := Basis.looking_at(Vector3(0, 0, -1), Vector3.UP)
+	rc.global_transform = Transform3D(level, hold)
+	await frames(60)
+	check("SG: closed + latched at start", sg.latched and sg.ang == 0.0)
+	# A = top lever -> barrels drop open under their own weight
+	rc.buttons["ax_button"] = true
+	await frames(2)
+	rc.buttons["ax_button"] = false
+	await frames(50)
+	check("SG: A unlatches, barrels fall open", not sg.latched and sg.ang > deg_to_rad(25.0), "ang=%.1f deg" % rad_to_deg(sg.ang))
+	var mz: Vector3 = sg.muzzle_local(0)
+	var br: Vector3 = sg.to_local(sg.chamber_global(0))
+	check("SG: opens DOWN (muzzle drops, breech rises)", mz.y < -0.2 and br.y > 0.02 and sg.global_transform * mz != Vector3.ZERO and sg.chamber_global(0).y > (sg.global_transform * sg.HINGE).y, "muzzle y=%.3f breech y=%.3f" % [mz.y, br.y])
+	await shot("20_shotgun_open", sg.global_position + Vector3(0.5, 0.25, 0.3), sg.global_position + Vector3(0, 0, -0.1))
+	# load two shells by hand
+	for i in 2:
+		var r: RigidBody3D = shells[i]
+		lc.global_transform = Transform3D(Basis(), r.global_position + Vector3(0, 0.07, 0.02))
+		lh.snap_to_controller()
+		await frames(15)
+		lc.floats["grip"] = 1.0
+		await frames(3)
+		if lh.held != r:
+			results.append("  (shell %d not grabbed: %s)" % [i, lh.held])
+		lc.global_position = lc.global_position + Vector3(0, 0.3, 0)
+		await frames(10)
+		var gb: Basis = sg.global_transform.basis * Basis(Vector3.RIGHT, -sg.ang)
+		var target: Vector3 = sg.chamber_global(i) + gb * Vector3(0, 0, 0.03)
+		lc.global_transform = Transform3D(gb, target) * lh.PINCH.affine_inverse()
+		await frames(25)
+		lc.floats["grip"] = 0.0
+		await frames(5)
+	check("SG: both chambers loaded by hand", sg.chambers[0] == sg.LIVE and sg.chambers[1] == sg.LIVE, str(sg.chambers))
+	lc.global_position = Vector3(-2.4, 1.0, 0.3)
+	await frames(10)
+	# movie close: snap the gun up and stop dead -> the barrels' own momentum slams them shut
+	var closed := false
+	for attempt in 3:
+		rc.global_transform = Transform3D(level, hold)
+		await frames(30)
+		var k := 0
+		while k < 6:
+			var t := float(k + 1) / 6.0
+			rc.global_transform = Transform3D(level.rotated(level.x, 0.5 * t), hold + Vector3(0, 0.18 * t, 0))
+			await frames(1)
+			k += 1
+		await frames(40)
+		if sg.latched:
+			closed = true
+			break
+	check("SG: flick closes + latches the barrels", closed, "ang=%.1f" % rad_to_deg(sg.ang))
+	rc.global_transform = Transform3D(level, hold)
+	await frames(40)
+	var before: int = get_tree().get_first_node_in_group("ballistics").active_count()
+	rc.floats["trigger"] = 1.0
+	await frames(2)
+	var pellets: int = get_tree().get_first_node_in_group("ballistics").active_count() - before
+	rc.floats["trigger"] = 0.0
+	await frames(10)
+	check("SG: trigger fires the right barrel (9 pellets)", sg.chambers[0] == sg.SPENT and sg.chambers[1] == sg.LIVE and pellets >= 5, "%s pellets=%d" % [sg.chambers, pellets])
+	rc.floats["trigger"] = 1.0
+	await frames(2)
+	rc.floats["trigger"] = 0.0
+	await frames(10)
+	check("SG: second pull fires the left barrel", sg.chambers[1] == sg.SPENT, str(sg.chambers))
+	# open again: the ejectors throw both empty hulls
+	rc.buttons["ax_button"] = true
+	await frames(2)
+	rc.buttons["ax_button"] = false
+	await frames(60)
+	var hulls := 0
+	for n in main.get_children():
+		if n.has_meta("round") and n.caliber == "12ga" and n.spent:
+			hulls += 1
+	check("SG: opening ejects both empty hulls", sg.chambers[0] == sg.EMPTY and sg.chambers[1] == sg.EMPTY and hulls == 2, "%s hulls=%d" % [sg.chambers, hulls])
+	# close by hand on the fore-end
+	lc.global_transform = Transform3D(Basis(), sg.global_transform * (sg.HINGE + Basis(Vector3.RIGHT, -sg.ang) * (Vector3(0, -0.02, -0.19) - sg.HINGE)))
+	lh.snap_to_controller()
+	await frames(3)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	check("SG: grab the open fore-end", lh.held_kind == "control", lh.held_kind)
+	var fe: Vector3 = sg.global_transform * Vector3(0, -0.02, -0.19)
+	for k2 in 12:
+		lc.global_position = lc.global_position.lerp(fe, 0.35)
+		await frames(1)
+	await frames(10)
+	check("SG: swinging the barrels up by hand latches them", sg.latched, "ang=%.1f" % rad_to_deg(sg.ang))
+	lc.floats["grip"] = 0.0
+	rc.floats["grip"] = 0.0
+	await frames(5)

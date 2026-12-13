@@ -99,3 +99,7 @@ if what == "shotgun":
     render("sg_side", (1.5, 0.13, -0.02), (0, 0.13, -0.02), ortho=1.3)
     render("sg_34", (0.45, -0.55, 0.25), (0, 0.0, -0.02), lens=45)
     render("sg_close", (0.2, -0.18, 0.12), (0, -0.04, -0.01), lens=50)
+    render("sg_under", (0.25, -0.2, -0.2), (0, -0.06, -0.04), lens=40)
+    parts["Barrels"].rotation_euler.x = -0.6
+    render("sg_open", (0.45, 0.1, 0.25), (0, -0.05, 0.0), lens=40)
+    parts["Barrels"].rotation_euler.x = 0.0

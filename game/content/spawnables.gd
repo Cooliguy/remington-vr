@@ -8,6 +8,7 @@ const RoundScript := preload("res://game/weapons/round.gd")
 const Part := preload("res://game/weapons/parts/part.gd")
 const M4 := preload("res://game/weapons/m4/m4.gd")
 const Knife := preload("res://game/weapons/knife/knife.gd")
+const Shotgun := preload("res://game/weapons/shotgun/shotgun.gd")
 ## every removable part kind (scope/suppressor/bipod/laser fit the Remington; all but the bipod fit the M4)
 const PARTS := ["scope", "suppressor", "bipod", "laser", "flash_hider", "barrel_10", "barrel_14", "barrel_20",
 	"mag", "bcg", "charging_handle"]
@@ -27,10 +28,12 @@ static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 			parent.add_child(g)
 			g.global_transform = xf
 			return g
-		"round", "round556":
+		"round", "round556", "shell12":
 			var r: RigidBody3D = RoundScript.new()
 			if id == "round556":
 				r.caliber = "556"
+			elif id == "shell12":
+				r.caliber = "12ga"
 			parent.add_child(r)
 			r.global_transform = xf
 			return r
@@ -40,6 +43,11 @@ static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 			m.global_transform = xf
 			m.assemble_default(func(k: String): return spawn(k, parent, xf))
 			return m
+		"shotgun":
+			var sg: RigidBody3D = Shotgun.new()
+			parent.add_child(sg)
+			sg.global_transform = xf
+			return sg
 		"knife":
 			var k: RigidBody3D = Knife.new()
 			parent.add_child(k)
@@ -57,9 +65,9 @@ static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 ## A row of loose rounds lying on a surface, pointing sideways.
 static func spawn_round_row(parent: Node3D, center: Vector3, yaw: float, count := 10, id := "round") -> void:
 	var basis := Basis(Vector3.UP, yaw)
-	var gap := 0.017 if id == "round556" else 0.022
+	var gap := 0.017 if id == "round556" else (0.03 if id == "shell12" else 0.022)
 	for i in count:
-		var off := Basis(Vector3.UP, yaw) * Vector3((i - (count - 1) * 0.5) * gap, 0.0065, 0)
+		var off := Basis(Vector3.UP, yaw) * Vector3((i - (count - 1) * 0.5) * gap, 0.0115 if id == "shell12" else 0.0065, 0)
 		spawn(id, parent, Transform3D(basis, center + off))
 
 ## Spare M4 parts laid out: the two other barrels, a flash hider and two loaded mags.
