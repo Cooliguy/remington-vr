@@ -68,6 +68,13 @@ func _ready() -> void:
 	var spg = Spawn.spawn("spawngun", self, Transform3D(Basis(), player.head_position()))
 	holsters.store(spg, "hip_r")
 	player.wrist_menu.enabled = false
+	# PC without a headset: keyboard + mouse drive the hands (not in automated tests)
+	var args := OS.get_cmdline_user_args()
+	if not xr_active and DisplayServer.get_name() != "headless" and not "--selftest" in args \
+			and not Array(args).any(func(a): return String(a).begins_with("--mptest")):
+		var fc = load("res://game/core/flat_controls.gd").new()
+		fc.setup(player)
+		add_child(fc)
 	# multiplayer: relay connection + world sync (idle until you host / join from the spawn gun)
 	net = NetScript.new()
 	net.name = "Net"
@@ -89,6 +96,8 @@ func _ready() -> void:
 	if "--selftest" in OS.get_cmdline_user_args():
 		var t = load("res://game/tests/selftest.gd").new()
 		add_child(t)
+	if "--flattest" in OS.get_cmdline_user_args():
+		add_child(load("res://game/tests/flattest.gd").new())
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--mptest="):
 			add_child(load("res://game/tests/mptest.gd").new())

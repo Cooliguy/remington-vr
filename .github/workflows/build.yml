@@ -58,7 +58,7 @@ jobs:
           unzip -q godot.zip && rm godot.zip
           mv Godot_v${GODOT_TAG}_linux.x86_64 godot
           curl -sSL --retry 5 -C - -o templates.tpz https://github.com/godotengine/godot/releases/download/${GODOT_TAG}/Godot_v${GODOT_TAG}_export_templates.tpz
-          unzip -q -j templates.tpz "templates/android_*" "templates/version.txt" -d ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          unzip -q -j templates.tpz "templates/android_*" "templates/windows_release_x86_64.exe" "templates/windows_debug_x86_64.exe" "templates/version.txt" -d ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
           rm templates.tpz
           ls -la ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
 
@@ -115,18 +115,34 @@ jobs:
           test -s build/RemingtonVR.apk
           ls -la build
 
+      - name: Export PC (Windows build + PC patch)
+        continue-on-error: true
+        run: |
+          mkdir -p build/pc
+          ~/godot/godot --headless --path . --export-release "Windows" build/pc/RemingtonVR.exe && test -s build/pc/RemingtonVR.exe
+          ~/godot/godot --headless --path . --export-pack "PatchPC" build/game_pc.pck && test -s build/game_pc.pck
+          (cd build/pc && zip -q -r ../RemingtonVR-PC.zip .)
+          ls -la build
+
       - name: Manifest
         run: |
           SHA=$(sha256sum build/game.pck | cut -d' ' -f1)
-          cat > build/manifest.json <<EOF
-          {"version": ${PATCH_VERSION}, "sha256": "${SHA}", "pck_url": "https://github.com/${{ github.repository }}/releases/download/build-${PATCH_VERSION}/game.pck", "commit": "${{ github.sha }}"}
-          EOF
+          BASE="https://github.com/${{ github.repository }}/releases/download/build-${PATCH_VERSION}"
+          PC=""
+          if [ -s build/game_pc.pck ] && [ -s build/RemingtonVR-PC.zip ]; then
+            PCSHA=$(sha256sum build/game_pc.pck | cut -d' ' -f1)
+            PC=", \"pc_sha256\": \"${PCSHA}\", \"pc_pck_url\": \"${BASE}/game_pc.pck\""
+          fi
+          echo "{\"version\": ${PATCH_VERSION}, \"sha256\": \"${SHA}\", \"pck_url\": \"${BASE}/game.pck\", \"commit\": \"${{ github.sha }}\"${PC}}" > build/manifest.json
           cat build/manifest.json
+          python3 -c "import json; json.load(open('build/manifest.json'))"
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           MSG=$(git log -1 --pretty=%s)
-          gh release create "build-${PATCH_VERSION}" build/game.pck build/manifest.json build/RemingtonVR.apk \
+          EXTRA=""
+          if [ -s build/game_pc.pck ] && [ -s build/RemingtonVR-PC.zip ]; then EXTRA="build/game_pc.pck build/RemingtonVR-PC.zip"; fi
+          gh release create "build-${PATCH_VERSION}" build/game.pck build/manifest.json build/RemingtonVR.apk $EXTRA \
             --title "Patch ${PATCH_VERSION}" --notes "${MSG}" --latest

@@ -75,6 +75,13 @@ func _on_manifest(result: int, code: int, _headers: PackedStringArray, body: Pac
 		_start_game("bad manifest")
 		return
 	_manifest = parsed
+	# PC builds use their own patch (PC texture formats)
+	if OS.get_name() != "Android" and parsed.has("pc_pck_url"):
+		_manifest["pck_url"] = parsed["pc_pck_url"]
+		_manifest["sha256"] = parsed.get("pc_sha256", "")
+	elif OS.get_name() != "Android":
+		_start_game("no PC patch in this release")
+		return
 	var remote := int(parsed["version"])
 	var cached := _cached_version()
 	if remote <= max(cached, _bundled_version):
@@ -84,7 +91,7 @@ func _on_manifest(result: int, code: int, _headers: PackedStringArray, body: Pac
 	_http.timeout = 0.0
 	_http.download_file = PATCH_TMP
 	_http.request_completed.connect(_on_pck, CONNECT_ONE_SHOT)
-	if _http.request(String(parsed["pck_url"])) != OK:
+	if _http.request(String(_manifest["pck_url"])) != OK:
 		_start_game("download failed")
 
 func _process(_d: float) -> void:

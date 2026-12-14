@@ -321,6 +321,23 @@ func on_mount_moved(n: String, part) -> void:
 func on_part_released(_n: String, _part) -> void:
 	pass
 
+## Flat-screen (PC) one-key reload: fresh mag if empty/missing, then charge.
+func flat_reload() -> void:
+	var m = mag()
+	if m == null or m.rounds <= 0:
+		if m:
+			m.detach()
+		var sp = load("res://game/content/spawnables.gd")
+		var nm = sp.spawn("mag", get_parent(), global_transform)
+		if nm:
+			nm.seat_on(self, "mag")
+		_sfx("m4_mag_in", -3.0)
+	if chamber == EMPTY:
+		_feed()
+		_sfx("m4_rack", -3.0)
+	bolt_open = false
+	_apply_visuals()
+
 func _feed() -> void:
 	if chamber != EMPTY:
 		return

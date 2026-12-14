@@ -381,6 +381,21 @@ func _check_load() -> void:
 			_sfx("sg_load", chamber_global(best), -4.0)
 			return
 
+## Flat-screen (PC) one-key reload: break open, kick out hulls, load both, snap shut.
+func flat_reload() -> void:
+	for i in 2:
+		if chambers[i] == SPENT:
+			_eject_shell(i, true)
+		chambers[i] = LIVE
+	_sfx("sg_open", global_transform * HINGE, -2.0)
+	_sfx("sg_load", global_transform * HINGE, -4.0)
+	_sfx("sg_close", global_transform * HINGE, 0.0)
+	latched = true
+	ang = 0.0
+	av = 0.0
+	_lever_t = 0.0
+	_apply_visuals()
+
 ## Test / tool helper: drop a live shell straight into chamber i.
 func load_chamber(i: int) -> void:
 	chambers[i] = LIVE

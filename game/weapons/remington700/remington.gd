@@ -289,6 +289,23 @@ func set_bolt(lift_t: float, slide_t: float) -> void:
 		sfx.play("bolt_down", global_position, -6.0)
 	_apply_visuals()
 
+## Flat-screen (PC) one-key reload: eject, top up the magazine, chamber a round.
+func flat_reload() -> void:
+	var sfx := get_tree().get_first_node_in_group("sfx")
+	if chamber != EMPTY:
+		_eject(chamber == SPENT)
+		chamber = EMPTY
+	mag = MAG_CAP
+	mag -= 1
+	chamber = LIVE
+	lift = 0.0
+	slide = 0.0
+	if sfx:
+		sfx.play("bolt_back", global_position, -4.0)
+		sfx.play("load", global_position, -6.0)
+		sfx.play("bolt_fwd", global_position, -4.0)
+	_apply_visuals()
+
 func is_locked() -> bool:
 	return lift <= 0.0 and slide <= 0.0
 
