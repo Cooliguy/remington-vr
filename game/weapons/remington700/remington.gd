@@ -365,7 +365,7 @@ func _fire() -> void:
 	# recoil: backwards shove applied above the centre of mass -> muzzle climbs
 	var b := global_transform.basis
 	apply_impulse(b.z * 6.5, b * Vector3(0, 0.07, 0.0))
-	show_flash(sup)
+	show_flash(sup != null and is_instance_valid(sup))
 
 ## Muzzle flash (also replayed on guests' copies).
 func show_flash(sup := false, _i := 0) -> void:
