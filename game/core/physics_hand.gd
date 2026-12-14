@@ -33,6 +33,8 @@ const L_TIP := 128
 
 var controller: Node3D
 var aim_controller: Node3D = null   # optional XRController3D on the "aim" pose
+var holsters_node: Node = null      # this hand's player's holsters (several players -> several)
+var grab_filter := Callable()       # optional: func(root) -> bool, may this hand grab it? (guests)
 var side := 1.0
 var visual: Node3D
 var grab_area: Area3D
@@ -382,9 +384,9 @@ func try_grab(skip_pouch := false) -> void:
 	if held:
 		return
 	var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.015))
-	var hm := get_tree().get_first_node_in_group("holsters")
+	var hm: Node = holsters_node if holsters_node else get_tree().get_first_node_in_group("holsters")
 	# 0) belt ammo pouch: makes a fresh round / mag / shell, then we close on it
-	if hm and not skip_pouch and hm.pouch_take(self, palm):
+	if hm and not skip_pouch and not grab_filter.is_valid() and hm.pouch_take(self, palm):
 		_grab_after_spawn()
 		return
 	# 0b) anything stored in a holster: grab it anywhere on its model, it comes out by its handle
@@ -392,6 +394,8 @@ func try_grab(skip_pouch := false) -> void:
 	var holster_area: Area3D = hm.grip_area_of(from_holster, self) if from_holster else null
 	# 1) special grab points (gun grip / fore-end / bolt handle / parts / controls)
 	var best_area: Area3D = holster_area if holster_area else (null if from_holster else _best_area(palm))
+	if best_area and grab_filter.is_valid() and not grab_filter.call(best_area.get_meta("owner")):
+		best_area = null
 	if best_area:
 		var gun: RigidBody3D = best_area.get_meta("owner")
 		var kind := String(best_area.get_meta("grab_point"))
@@ -428,6 +432,8 @@ func try_grab(skip_pouch := false) -> void:
 	# 2) any dynamic body (props, rounds, ragdoll parts)
 	var best_body: RigidBody3D = from_holster if from_holster else _best_body(palm)
 	if best_body == null:
+		return
+	if grab_filter.is_valid() and not grab_filter.call(best_body):
 		return
 	if hm:
 		hm.unholster(best_body)

@@ -35,6 +35,13 @@ func _wait(cond: Callable, max_frames: int) -> bool:
 		await get_tree().physics_frame
 	return false
 
+func _find(type: String) -> Node:
+	for id in main.sync.objs:
+		var n = main.sync.objs[id]
+		if is_instance_valid(n) and main.sync.type_of(n) == type:
+			return n
+	return null
+
 func _count(type: String) -> int:
 	var c := 0
 	for id in main.sync.objs:
@@ -66,7 +73,19 @@ func _run() -> void:
 		var d0 := _count("dummy")
 		ok = await _wait(func(): return _count("dummy") > d0, 900)
 		check("host: guest's spawn-gun request spawned a dummy", ok, "%d -> %d" % [d0, _count("dummy")])
-		await frames(600)
+		# phase 2: the guest grabs our M4 with their (remote) hand and fires it
+		var m4: Node = _find("m4")
+		ok = await _wait(func(): return m4.grip_hand != null and m4.grip_hand.has_meta("remote_peer"), 1200)
+		check("host: guest's hand grabbed the M4", ok, str(m4.grip_hand))
+		var mg = m4.mag()
+		mg.rounds = 10
+		m4.chamber = m4.LIVE
+		var f2 := FileAccess.open("/tmp/mp_loaded", FileAccess.WRITE)
+		f2.store_string("1")
+		f2.close()
+		ok = await _wait(func(): return m4.mag() and m4.mag().rounds < 10, 900)
+		check("host: guest's trigger fired the M4", ok, "rounds=%d" % (m4.mag().rounds if m4.mag() else -1))
+		await frames(300)
 	else:
 		var code := ""
 		for i in 600:
@@ -112,6 +131,32 @@ func _run() -> void:
 		spg.spawn_selected(Vector3(-1.0, 0.0, -2.5), Vector3.UP)
 		ok = await _wait(func(): return _count("dummy") > d0, 600)
 		check("guest: spawn-gun request -> new dummy shows up", ok, "%d -> %d" % [d0, _count("dummy")])
+		await frames(60)
+		# phase 2: grab the host's M4 by its grip, lift it, shoot it
+		var pl = main.player
+		var rc: Node3D = pl.right_ctrl
+		var rh = pl.right_hand
+		rc.global_transform = m4.global_transform * m4.grip_local()
+		rh.snap_to_controller()
+		await frames(40)
+		rc.floats["grip"] = 1.0
+		ok = await _wait(func(): return main.sync._pins[1] != null and int(main.sync._pins[1][0]) == int(m4.get_meta("net_id")), 600)
+		check("guest: host says I'm holding the M4 (it rides my hand)", ok, str(main.sync._pins))
+		var y0: float = m4.global_position.y
+		var c0: Vector3 = rc.global_position
+		for k in 20:
+			rc.global_position = c0 + Vector3(0, 0.015 * (k + 1), 0)
+			await frames(1)
+		await frames(10)
+		check("guest: lifting my hand lifts my copy of the M4 instantly", m4.global_position.y - y0 > 0.2, "dy=%.2f" % (m4.global_position.y - y0))
+		ok = await _wait(func(): return FileAccess.file_exists("/tmp/mp_loaded"), 900)
+		await frames(30)
+		rc.floats["trigger"] = 1.0
+		await frames(10)
+		rc.floats["trigger"] = 0.0
+		ok = await _wait(func(): return m4.mag() != null and m4.mag().rounds < 10, 600)
+		check("guest: my shot shows up (mag count from the host)", ok, "rounds=%d" % (m4.mag().rounds if m4.mag() else -1))
+		rc.floats["grip"] = 0.0
 		await frames(60)
 	print("==== MPTEST %s ====" % role)
 	for r in results:

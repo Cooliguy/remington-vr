@@ -8,11 +8,12 @@ extends Node
 ## Phase 1: guests watch + see everyone; their spawn-gun spawn / delete requests go to the host.
 
 const Avatar := preload("res://game/net/avatar.gd")
+const RemotePlayer := preload("res://game/net/remote_player.gd")
 const Spawn := preload("res://game/content/spawnables.gd")
 const PartScript := preload("res://game/weapons/parts/part.gd")
 const RoundScript := preload("res://game/weapons/round.gd")
 
-enum { P_POSE = 1, P_SPAWN, P_DESPAWN, P_SNAP, P_STATE, P_HELLO, P_FULL, P_REQ_SPAWN, P_REQ_DELETE }
+enum { P_POSE = 1, P_SPAWN, P_DESPAWN, P_SNAP, P_STATE, P_HELLO, P_FULL, P_REQ_SPAWN, P_REQ_DELETE, P_INPUT, P_HOLD }
 
 const TYPES := {
 	"res://game/ragdoll/dummy.gd": "dummy",
@@ -40,6 +41,9 @@ var _tick := 0
 var _avatars := {}           # peer id -> Avatar
 var _targets := {}           # id -> Array[Transform3D] (guest: where each body should be)
 var _pending_full := false
+var _remote := {}            # host: peer id -> RemotePlayer (their hands live here)
+var _pins := [null, null]    # guest: [id, body index, rel] per hand (left, right) - held things ride my hand
+var _pinned_bodies := {}     # guest: body instance id -> true
 
 func setup(p_main: Node3D, p_net: Node, p_player: Node3D) -> void:
 	main = p_main
@@ -282,18 +286,20 @@ func _puppet(n: Node) -> void:
 
 ## As a guest, the things on my own body stay mine (knife, spawn gun, holstered / held items).
 func _keep_my_gear() -> void:
+	# only my spawn gun stays on my machine; knife, holsters + pouch now live on the host
 	var mine := []
+	for g in get_tree().get_nodes_in_group("spawn_gun"):
+		mine.append(g)
 	var sh := get_tree().get_first_node_in_group("sheath")
-	if sh and sh.get("knife") != null:
-		mine.append(sh.knife)
-	var hm := get_tree().get_first_node_in_group("holsters")
-	if hm:
-		for n in hm.slots:
-			if hm.slots[n].item != null:
-				mine.append(hm.slots[n].item)
+	if sh:
+		sh.visible = false
 	for h in [player.left_hand, player.right_hand]:
-		if is_instance_valid(h.held):
-			mine.append(hm.root_of(h.held) if hm else h.held)
+		if is_instance_valid(h.held) and not h.held.has_meta("spawn_gun"):
+			h.release()
+		# my local hands just show my hands: they only pick up my own spawn gun and pass
+		# through the host's things (which are grabbed on the host)
+		h.collision_mask = 1
+		h.grab_filter = func(o): return o != null and (o.has_meta("local_only") or o.has_meta("spawn_gun"))
 	for n in mine:
 		if is_instance_valid(n):
 			n.set_meta("local_only", true)
@@ -321,6 +327,12 @@ func _on_joined(_room: String, _my_id: int, _host_id: int) -> void:
 		net.send_host(P_HELLO)
 
 func _on_peer_joined(id: int, pname: String) -> void:
+	if net.is_host and not _remote.has(id):
+		var rp: Node3D = RemotePlayer.new()
+		rp.setup(id)
+		rp.name = "Remote_p%d" % id
+		main.add_child(rp)
+		_remote[id] = rp
 	if not _avatars.has(id):
 		var a: Node3D = Avatar.new()
 		a.setup(id, pname)
@@ -328,11 +340,17 @@ func _on_peer_joined(id: int, pname: String) -> void:
 		_avatars[id] = a
 
 func _on_peer_left(id: int) -> void:
+	if _remote.has(id):
+		_remote[id].cleanup()
+		_remote.erase(id)
 	if _avatars.has(id):
 		_avatars[id].queue_free()
 		_avatars.erase(id)
 
 func _on_closed(_reason: String) -> void:
+	for id in _remote:
+		_remote[id].cleanup()
+	_remote.clear()
 	for id in _avatars:
 		_avatars[id].queue_free()
 	_avatars.clear()
@@ -394,6 +412,15 @@ func _on_packet(from: int, type: int, data: PackedByteArray) -> void:
 				var spg := get_tree().get_first_node_in_group("spawn_gun")
 				if spg:
 					spg.spawn_id_at(String(e[0]), e[1], e[2], e[3])
+		P_INPUT:
+			if net.is_host and _remote.has(from):
+				_remote[from].apply_input(data)
+		P_HOLD:
+			if not net.is_host:
+				var e = bytes_to_var(data)
+				for k in 2:
+					var it: Array = e[k]
+					_pins[k] = it if int(it[0]) != 0 else null
 		P_REQ_DELETE:
 			if net.is_host:
 				var n = objs.get(int(bytes_to_var(data)))
@@ -490,6 +517,8 @@ func _apply_targets(id: int, k: float) -> void:
 		var b: RigidBody3D = bl[j]
 		if b is PartScript and b.host != null:
 			continue   # mounted parts are placed by their host
+		if _pinned_bodies.has(b.get_instance_id()):
+			continue   # in my hand
 		if not b.freeze:
 			b.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 			b.freeze = true
@@ -508,6 +537,35 @@ func _send_pose() -> void:
 	for f in arr:
 		buf.put_float(f)
 	net.send_all(P_POSE, buf.data_array)
+
+## Guest -> host: what my controllers do (the host's copy of my hands follows this).
+func _send_input() -> void:
+	var buf := StreamPeerBuffer.new()
+	var arr := PackedFloat32Array()
+	_xf_floats(player.camera, arr)
+	var bt := 0
+	var vals := []
+	var k := 0
+	for h in [player.left_hand, player.right_hand]:
+		var t: Transform3D = h.ctrl_xform()
+		var q := t.basis.get_rotation_quaternion()
+		arr.append_array([t.origin.x, t.origin.y, t.origin.z, q.x, q.y, q.z, q.w])
+		var c: Node = h.controller
+		var local_item: bool = is_instance_valid(h.held) and h.held.has_meta("spawn_gun")
+		if local_item:
+			vals.append_array([0.0, 0.0])   # busy with my own spawn gun
+		else:
+			vals.append_array([c.get_float("grip"), c.get_float("trigger")])
+			if c.is_button_pressed("ax_button"):
+				bt |= 1 << (k * 2)
+			if c.is_button_pressed("by_button"):
+				bt |= 2 << (k * 2)
+		k += 1
+	arr.append_array(vals)
+	for f in arr:
+		buf.put_float(f)
+	buf.put_u8(bt)
+	net.send_host(P_INPUT, buf.data_array)
 
 func _recv_pose(from: int, data: PackedByteArray) -> void:
 	if not _avatars.has(from):
@@ -530,6 +588,11 @@ func _physics_process(_delta: float) -> void:
 	_tick += 1
 	if _tick % POSE_EVERY == 0:
 		_send_pose()
+		if net.is_client():
+			_send_input()
+	if net.is_host and _tick % SNAP_EVERY == 0:
+		for id in _remote:
+			net.send(id, P_HOLD, var_to_bytes(_remote[id].hold_info(self)))
 	if net.is_host and _tick % SNAP_EVERY == 0 and net.peers.size() > 1:
 		_send_bodies(0, objs.keys(), false)
 		# states that changed
@@ -548,5 +611,26 @@ func _physics_process(_delta: float) -> void:
 func _process(delta: float) -> void:
 	if net.is_client():
 		var k := clampf(delta * 20.0, 0.0, 1.0)
+		_pinned_bodies.clear()
+		for p in _pins:
+			if p != null:
+				var n = objs.get(int(p[0]))
+				if n and is_instance_valid(n):
+					var bl := bodies_of(n)
+					if int(p[1]) < bl.size():
+						_pinned_bodies[bl[int(p[1])].get_instance_id()] = true
 		for id in _targets.keys():
 			_apply_targets(id, k)
+		# what I hold rides my own hand right away (no round trip)
+		var hands := [player.left_hand, player.right_hand]
+		for i in 2:
+			var p = _pins[i]
+			if p == null:
+				continue
+			var n = objs.get(int(p[0]))
+			if n == null or not is_instance_valid(n):
+				continue
+			var bl := bodies_of(n)
+			if int(p[1]) < bl.size():
+				var b: Node3D = bl[int(p[1])]
+				b.global_transform = (hands[i] as Node3D).global_transform * (p[2] as Transform3D)
