@@ -47,7 +47,7 @@ jobs:
           path: |
             ~/godot
             ~/.local/share/godot/export_templates
-          key: godot-${{ env.GODOT_TAG }}
+          key: godot-${{ env.GODOT_TAG }}-android-win
 
       - name: Install Godot + export templates
         if: steps.cache-godot.outputs.cache-hit != 'true'
