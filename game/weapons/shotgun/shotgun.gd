@@ -272,6 +272,8 @@ func drive_control(c: String, ctrl: Transform3D, _hand: Node) -> void:
 # ------------------------------------------------------------------ hinge physics
 
 func _hinge_physics(delta: float) -> void:
+	if has_meta("net_puppet"):
+		return   # a guest's copy: the host simulates the hinge
 	var gx := global_transform
 	var hinge_w := gx * HINGE
 	var axis_w := gx.basis.x.normalized()

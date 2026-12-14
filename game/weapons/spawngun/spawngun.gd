@@ -20,11 +20,15 @@ const ENTRIES := [
 	["mag", "M4 MAG"], ["shell12", "12 GA x6"], ["m4_parts", "M4 PARTS"],
 	["scope", "SCOPE"], ["suppressor", "SUPPRESSOR"], ["bipod", "BIPOD"],
 	["laser", "LASER"], ["clean", "CLEAN BLOOD"], ["reset", "RESET SCENE"],
+	["mp", "MULTIPLAYER >"],
 ]
+const LETTERS := "ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 var grip_hand: Node = null
 var selected := "dummy"
 var menu_open := false
+var page := "spawn"          # "spawn" | "mp"
+var typed := ""              # room code being typed
 
 var _menu: Node3D
 var _cells := {}             # id -> [MeshInstance3D bg, StandardMaterial3D]
@@ -115,6 +119,15 @@ func button_a() -> void:
 func button_b() -> void:
 	if menu_open or not _has_target:
 		return
+	var net := _net()
+	if net and net.is_client():
+		var nn: Node = _target_body as Node
+		while nn and not nn.has_meta("net_id"):
+			nn = nn.get_parent()
+		if nn:
+			net.send_host(9, var_to_bytes(int(nn.get_meta("net_id"))))   # Sync.P_REQ_DELETE
+			_sfx("whoosh", 0.7)
+		return
 	delete_target(_target_body)
 
 func set_trigger(v: float) -> void:
@@ -137,10 +150,40 @@ func pull() -> void:
 
 # ------------------------------------------------------------------ menu
 
+func entries() -> Array:
+	if page == "spawn":
+		return ENTRIES
+	var e := [["mp_host", "HOST GAME"], ["mp_leave", "LEAVE"], ["mp_back", "< BACK"]]
+	for c in LETTERS:
+		e.append(["k_" + c, c])
+	e.append(["k_del", "DEL"])
+	e.append(["mp_join", "JOIN >"])
+	return e
+
+func _net() -> Node:
+	return get_tree().get_first_node_in_group("net")
+
+func _set_page(p: String) -> void:
+	page = p
+	var was := menu_open
+	var xf := _menu.global_transform if _menu.is_inside_tree() else Transform3D()
+	var home = _menu.get_meta("home", null)
+	var par := _menu.get_parent()
+	_menu.queue_free()
+	_cells.clear()
+	_build_menu()
+	if par:
+		par.add_child(_menu)
+		_menu.global_transform = xf
+		if home != null:
+			_menu.set_meta("home", home)
+	_menu.visible = was
+
 func _build_menu() -> void:
 	_menu = Node3D.new()
 	_menu.visible = false
-	var rows := int(ceil(ENTRIES.size() / float(COLS)))
+	var ents := entries()
+	var rows := int(ceil(ents.size() / float(COLS)))
 	var w := COLS * CELL.x + 0.02
 	var h := rows * CELL.y + 0.07
 	var bg := MeshInstance3D.new()
@@ -167,8 +210,8 @@ func _build_menu() -> void:
 	_sel_label.modulate = Color(0.75, 0.8, 0.85)
 	_sel_label.position = Vector3(0, -h * 0.5 - 0.0, 0.001)
 	_menu.add_child(_sel_label)
-	for i in ENTRIES.size():
-		var e: Array = ENTRIES[i]
+	for i in ents.size():
+		var e: Array = ents[i]
 		var c := i % COLS
 		var r := i / COLS
 		var cell := MeshInstance3D.new()
@@ -191,12 +234,16 @@ func _build_menu() -> void:
 	_update_sel_label()
 
 func _cell_center(c: int, r: int) -> Vector3:
-	var rows := int(ceil(ENTRIES.size() / float(COLS)))
+	var rows := int(ceil(entries().size() / float(COLS)))
 	var x := (c - (COLS - 1) * 0.5) * CELL.x
 	var y := ((rows - 1) * 0.5 - r) * CELL.y - 0.02
 	return Vector3(x, y, 0)
 
 func _update_sel_label() -> void:
+	if page == "mp":
+		var n := _net()
+		_sel_label.text = "code: %s_   |   %s" % [typed, n.status if n else "offline"]
+		return
 	for e in ENTRIES:
 		if e[0] == selected:
 			_sel_label.text = "loaded: " + e[1]
@@ -223,6 +270,36 @@ func _close_menu() -> void:
 	_hover = ""
 
 func choose(id: String) -> void:
+	var n := _net()
+	if id == "mp":
+		_set_page("mp")
+		_sfx("plastic", 1.1)
+		return
+	if id == "mp_back":
+		_set_page("spawn")
+		return
+	if id.begins_with("k_"):
+		if id == "k_del":
+			typed = typed.substr(0, maxi(typed.length() - 1, 0))
+		elif typed.length() < 4:
+			typed += id.substr(2)
+		_update_sel_label()
+		_sfx("plastic", 1.3)
+		return
+	if id == "mp_host" and n:
+		n.host_room()
+		_update_sel_label()
+		return
+	if id == "mp_join" and n and typed.length() == 4:
+		n.join_room(typed)
+		_update_sel_label()
+		return
+	if id == "mp_leave" and n:
+		n.leave()
+		_update_sel_label()
+		return
+	if (id == "clean" or id == "reset") and n and n.is_client():
+		return   # the host's world
 	if id == "clean" or id == "reset":
 		_close_menu()
 		var game := get_tree().get_first_node_in_group("game")
@@ -247,18 +324,31 @@ func _menu_hover() -> String:
 	if t < 0.0 or t > 3.0:
 		return ""
 	var p := o + d * t
-	for i in ENTRIES.size():
+	var ents := entries()
+	for i in ents.size():
 		var cc := _cell_center(i % COLS, i / COLS)
 		if absf(p.x - cc.x) < CELL.x * 0.5 and absf(p.y - cc.y) < CELL.y * 0.5:
-			return ENTRIES[i][0]
+			return ents[i][0]
 	return ""
 
 # ------------------------------------------------------------------ spawning / deleting
 
 func spawn_selected(at: Vector3, n: Vector3) -> void:
-	var main := get_tree().current_scene as Node3D
 	var player := get_tree().get_first_node_in_group("player")
 	var head: Vector3 = player.head_position() if player else at + Vector3(0, 1, 1)
+	var net := _net()
+	if net and net.is_client():
+		net.send_host(8, var_to_bytes([selected, at, n, head]))   # Sync.P_REQ_SPAWN
+		_sfx("whoosh", 1.3)
+		_pulse = 1.0
+		return
+	spawn_id_at(selected, at, n, head)
+
+## Host side of a spawn (also used for guests' requests).
+func spawn_id_at(id: String, at: Vector3, n: Vector3, head: Vector3) -> void:
+	var main := get_tree().current_scene as Node3D
+	var keep := selected
+	selected = id
 	var to := head - at
 	to.y = 0
 	var yaw := atan2(to.x, to.z) if to.length() > 0.01 else 0.0
@@ -279,6 +369,7 @@ func spawn_selected(at: Vector3, n: Vector3) -> void:
 			var it = Spawn.spawn(selected, main, Transform3D(b, at + up * 0.08))
 			if selected in ["remington"] and it:
 				Spawn.spawn("scope", main, it.global_transform).seat_on(it, "top_rail")
+	selected = keep
 	_sfx("whoosh", 1.3)
 	_pulse = 1.0
 
@@ -395,6 +486,8 @@ func _process(delta: float) -> void:
 			var p := home + Vector3(0, sin(_t * 1.6) * 0.008, 0)
 			_menu.global_transform = Transform3D(Basis.looking_at(p - head, Vector3.UP).rotated(Vector3.UP, 0.0), p)
 		_hover = _menu_hover()
+		if page == "mp" and int(_t * 4.0) != int((_t - delta) * 4.0):
+			_update_sel_label()
 		for id in _cells:
 			var cm: StandardMaterial3D = _cells[id][1]
 			cm.albedo_color = Color(0.2, 0.55, 0.7) if id == _hover else (Color(0.16, 0.3, 0.36) if id == selected else Color(0.13, 0.17, 0.21))

@@ -9,12 +9,21 @@ const Player := preload("res://game/core/xr_player.gd")
 const Spawn := preload("res://game/content/spawnables.gd")
 const Sheath := preload("res://game/weapons/knife/sheath.gd")
 const Holsters := preload("res://game/core/holsters.gd")
+const NetScript := preload("res://game/net/net.gd")
+const SyncScript := preload("res://game/net/sync.gd")
 var sheath: Node3D
 
 var world: Node3D
 var player: CharacterBody3D
 var blood: Node3D
 var xr_active := false
+
+var net: Node
+var sync: Node
+
+## Leaving someone else's room: back to our own playground.
+func rebuild_offline() -> void:
+	get_tree().call_deferred("reload_current_scene")
 
 func _ready() -> void:
 	add_to_group("game")
@@ -57,6 +66,14 @@ func _ready() -> void:
 	var spg = Spawn.spawn("spawngun", self, Transform3D(Basis(), player.head_position()))
 	holsters.store(spg, "hip_r")
 	player.wrist_menu.enabled = false
+	# multiplayer: relay connection + world sync (idle until you host / join from the spawn gun)
+	net = NetScript.new()
+	net.name = "Net"
+	add_child(net)
+	sync = SyncScript.new()
+	sync.name = "Sync"
+	add_child(sync)
+	sync.setup(self, net, player)
 	sheath = Sheath.new()
 	sheath.name = "Sheath"
 	sheath.player = player
@@ -70,6 +87,9 @@ func _ready() -> void:
 	if "--selftest" in OS.get_cmdline_user_args():
 		var t = load("res://game/tests/selftest.gd").new()
 		add_child(t)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--mptest="):
+			add_child(load("res://game/tests/mptest.gd").new())
 
 func _spawn_start_props() -> void:
 	var bench: Vector3 = world.bench_top
