@@ -130,7 +130,7 @@ func _make_mat(tex: Texture2D) -> StandardMaterial3D:
 # ---------------------------------------------------------------- spawning
 
 ## Spray of droplets. dir = main direction (normalised), spread 0..1.
-func spray(origin: Vector3, dir: Vector3, count: int, speed: float, spread := 0.35, size := 0.012) -> void:
+func _spray_impl(origin: Vector3, dir: Vector3, count: int, speed: float, spread := 0.35, size := 0.012) -> void:
 	count = maxi(1, int(count * 0.5))   # half the drops, a bit bigger each
 	size *= 1.25
 	for i in count:
@@ -144,12 +144,12 @@ func spray(origin: Vector3, dir: Vector3, count: int, speed: float, spread := 0.
 		_green.append(1 if green else 0)
 
 ## Big splash in all directions (falls, punches, heavy impacts).
-func splash(origin: Vector3, intensity: float, up := Vector3.UP) -> void:
+func _splash_impl(origin: Vector3, intensity: float, up := Vector3.UP) -> void:
 	var n := int(clampf(intensity * 14.0, 6, 70))
 	spray(origin, up, n, 1.6 + intensity * 0.8, 0.95, 0.013)
 
 ## Bullet entry/exit: blood out the back + some back-spatter.
-func bullet_wound(pos: Vector3, dir: Vector3, normal: Vector3, body: Node3D, exit := false) -> void:
+func _bullet_wound_impl(pos: Vector3, dir: Vector3, normal: Vector3, body: Node3D, exit := false) -> void:
 	if exit:
 		spray(pos, dir, 55, 6.5, 0.28, 0.012)
 		spray(pos, dir, 18, 3.0, 0.6, 0.02)
@@ -164,11 +164,11 @@ func bullet_wound(pos: Vector3, dir: Vector3, normal: Vector3, body: Node3D, exi
 		_wounds.append([w, randf_range(8.0, 16.0), randf_range(0.05, 0.3), normal, green])
 
 ## Bullet hole on hard surfaces (+ small dust puff via dark droplets, no blood).
-func bullet_hole(pos: Vector3, normal: Vector3, body: Node3D) -> void:
+func _bullet_hole_impl(pos: Vector3, normal: Vector3, body: Node3D) -> void:
 	var s := _new_splat(_hole_mat, randf_range(0.025, 0.035))
 	_attach(s, pos, normal, body)
 
-func splat_at(pos: Vector3, normal: Vector3, body: Node3D, size: float, big := false, is_green := false) -> void:
+func _splat_at_impl(pos: Vector3, normal: Vector3, body: Node3D, size: float, big := false, is_green := false) -> void:
 	is_green = is_green or green
 	var mat: Material
 	if is_green:
@@ -180,7 +180,7 @@ func splat_at(pos: Vector3, normal: Vector3, body: Node3D, size: float, big := f
 
 ## Pulsing arterial spurt from a stump. `node` is a Node3D attached at the stump whose -Z
 ## points out of the wound. Lasts `duration` seconds, fading out.
-func gusher(node: Node3D, duration: float, strength: float) -> void:
+func _gusher_impl(node: Node3D, duration: float, strength: float) -> void:
 	_gushers.append([node, duration, strength, 0.0, duration, green])
 
 func clean() -> void:
@@ -323,7 +323,9 @@ func _physics_process(delta: float) -> void:
 				col = col  # blood sticks to hands too
 			var sz := _size[i] * randf_range(2.5, 5.0) * clampf(v.length() * 0.35, 0.6, 2.2)
 			if sz > 0.045 or randf() < 0.45:   # most tiny drops leave no separate splat
+				_depth += 1   # every machine lands its own drops (not broadcast)
 				splat_at(hit.position, hit.normal, col, sz, sz > 0.05, _green[i] == 1)
+				_depth -= 1
 			if _splat_sound_cd <= 0.0 and v.length() > 3.0:
 				_splat_sound_cd = 0.12
 				var sfx := get_tree().get_first_node_in_group("sfx")
@@ -354,3 +356,63 @@ func _process(_d: float) -> void:
 			b = Basis.from_scale(Vector3(s, s, s))
 		_mm.set_instance_transform(k, Transform3D(b, _pos[k]))
 		_mm.set_instance_color(k, GREEN_COL if _green[k] == 1 else RED_COL)
+
+# ------------------------------------------------------------------ multiplayer gate
+var _depth := 0
+var _from_net := false
+var _sync: Node = null
+
+## true = run it here. Online, the host runs + broadcasts the outermost call; a guest only runs
+## what the host sent (its own copies of the world would double everything).
+func _net_gate(fn: String, args: Array) -> bool:
+	if _sync == null or not is_instance_valid(_sync):
+		_sync = get_tree().get_first_node_in_group("sync")
+	if _sync == null or not _sync.net.online():
+		return true
+	if _sync.net.is_host:
+		if _depth == 0:
+			_sync.fx_blood(fn, args, green)
+		return true
+	return _from_net or _depth > 0
+
+func spray(origin: Vector3, dir: Vector3, count: int, speed: float, spread := 0.35, size := 0.012) -> void:
+	if not _net_gate("spray", [origin, dir, count, speed, spread, size]):
+		return
+	_depth += 1
+	_spray_impl(origin, dir, count, speed, spread, size)
+	_depth -= 1
+
+func splash(origin: Vector3, intensity: float, up := Vector3.UP) -> void:
+	if not _net_gate("splash", [origin, intensity, up]):
+		return
+	_depth += 1
+	_splash_impl(origin, intensity, up)
+	_depth -= 1
+
+func bullet_wound(pos: Vector3, dir: Vector3, normal: Vector3, body: Node3D, exit := false) -> void:
+	if not _net_gate("bullet_wound", [pos, dir, normal, body, exit]):
+		return
+	_depth += 1
+	_bullet_wound_impl(pos, dir, normal, body, exit)
+	_depth -= 1
+
+func bullet_hole(pos: Vector3, normal: Vector3, body: Node3D) -> void:
+	if not _net_gate("bullet_hole", [pos, normal, body]):
+		return
+	_depth += 1
+	_bullet_hole_impl(pos, normal, body)
+	_depth -= 1
+
+func splat_at(pos: Vector3, normal: Vector3, body: Node3D, size: float, big := false, is_green := false) -> void:
+	if not _net_gate("splat_at", [pos, normal, body, size, big, is_green or green]):
+		return
+	_depth += 1
+	_splat_at_impl(pos, normal, body, size, big, is_green)
+	_depth -= 1
+
+func gusher(node: Node3D, duration: float, strength: float) -> void:
+	if not _net_gate("gusher", [node, duration, strength]):
+		return
+	_depth += 1
+	_gusher_impl(node, duration, strength)
+	_depth -= 1

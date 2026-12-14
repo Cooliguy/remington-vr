@@ -495,7 +495,7 @@ func _process(delta: float) -> void:
 func _sfx(id: String, pitch := 1.0) -> void:
 	var s := get_tree().get_first_node_in_group("sfx")
 	if s:
-		s.play(id, global_position, -10.0, pitch)
+		s.play_local(id, global_position, -10.0, pitch)
 
 func _exit_tree() -> void:
 	if _menu and is_instance_valid(_menu) and _menu.get_parent() != null and _menu.get_parent() != self:

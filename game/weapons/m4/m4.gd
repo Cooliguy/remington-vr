@@ -239,6 +239,21 @@ func get_gun() -> PhysicsBody3D:
 	return self
 
 ## Muzzle position, -Z = shot direction (dummies cower when it points at them).
+## Muzzle flash (also replayed on guests' copies).
+func show_flash(suppressed := false, _i := 0) -> void:
+	var mz := muzzle_global()
+	var dir := -mz.basis.z.normalized()
+	_flash_t = 0.04
+	_flash.global_position = mz.origin + dir * 0.04
+	_flash.scale = Vector3.ONE * (0.3 if suppressed else 1.0)
+	_flash.visible = true
+	_flash_light.global_position = mz.origin
+	_flash_light.light_energy = 1.2 if suppressed else 5.0
+	_flash_light.visible = true
+	var _sy := get_tree().get_first_node_in_group("sync")
+	if _sy:
+		_sy.fx_flash(self, [suppressed, 0])
+
 func muzzle_global() -> Transform3D:
 	return Transform3D(global_transform.basis, upper.global_transform * muzzle_local_upper())
 
@@ -489,13 +504,7 @@ func _fire() -> void:
 	_sfx("shot_suppressed" if suppressed else "m4_shot", -3.0 if suppressed else 0.0, 1.15 if suppressed else 1.0, muzzle)
 	var bb := global_transform.basis
 	apply_impulse(bb.z * 2.2, bb * Vector3(0, 0.05, 0.0))
-	_flash_t = 0.04
-	_flash.global_position = muzzle + dir * 0.04
-	_flash.scale = Vector3.ONE * (0.3 if suppressed else 1.0)
-	_flash.visible = true
-	_flash_light.global_position = muzzle
-	_flash_light.light_energy = 1.2 if suppressed else 5.0
-	_flash_light.visible = true
+	show_flash(suppressed)
 	_eject(true)
 	_cycle_t = 0.0
 	# gas cycles the bolt: feed the next round or lock back on an empty mag

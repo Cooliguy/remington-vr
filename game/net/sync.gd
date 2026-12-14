@@ -13,7 +13,7 @@ const Spawn := preload("res://game/content/spawnables.gd")
 const PartScript := preload("res://game/weapons/parts/part.gd")
 const RoundScript := preload("res://game/weapons/round.gd")
 
-enum { P_POSE = 1, P_SPAWN, P_DESPAWN, P_SNAP, P_STATE, P_HELLO, P_FULL, P_REQ_SPAWN, P_REQ_DELETE, P_INPUT, P_HOLD }
+enum { P_POSE = 1, P_SPAWN, P_DESPAWN, P_SNAP, P_STATE, P_HELLO, P_FULL, P_REQ_SPAWN, P_REQ_DELETE, P_INPUT, P_HOLD, P_FX }
 
 const TYPES := {
 	"res://game/ragdoll/dummy.gd": "dummy",
@@ -46,6 +46,7 @@ var _pins := [null, null]    # guest: [id, body index, rel] per hand (left, righ
 var _pinned_bodies := {}     # guest: body instance id -> true
 
 func setup(p_main: Node3D, p_net: Node, p_player: Node3D) -> void:
+	add_to_group("sync")
 	main = p_main
 	net = p_net
 	player = p_player
@@ -421,6 +422,9 @@ func _on_packet(from: int, type: int, data: PackedByteArray) -> void:
 				for k in 2:
 					var it: Array = e[k]
 					_pins[k] = it if int(it[0]) != 0 else null
+		P_FX:
+			if not net.is_host:
+				_recv_fx(bytes_to_var(data))
 		P_REQ_DELETE:
 			if net.is_host:
 				var n = objs.get(int(bytes_to_var(data)))
@@ -634,3 +638,97 @@ func _process(delta: float) -> void:
 			if int(p[1]) < bl.size():
 				var b: Node3D = bl[int(p[1])]
 				b.global_transform = (hands[i] as Node3D).global_transform * (p[2] as Transform3D)
+
+# ------------------------------------------------------------------ effects (phase 3)
+# The host broadcasts sounds, muzzle flashes and blood; guests replay them.
+
+func _host_live() -> bool:
+	return net.online() and net.is_host and net.peers.size() > 1
+
+func fx_sound(id: String, pos: Vector3, db: float, pitch: float) -> void:
+	if _host_live():
+		net.send_all(P_FX, var_to_bytes(["s", id, pos, db, pitch]))
+
+func fx_flash(gun: Node, args: Array) -> void:
+	if _host_live() and gun.has_meta("net_id"):
+		net.send_all(P_FX, var_to_bytes(["f", int(gun.get_meta("net_id")), args]))
+
+func fx_blood(fn: String, args: Array, green: bool) -> void:
+	if not _host_live():
+		return
+	var enc := []
+	for a in args:
+		if a is Node:
+			enc.append(_node_ref(a))
+		else:
+			enc.append(a)
+	net.send_all(P_FX, var_to_bytes(["b", fn, enc, green]))
+
+## A node as something the guest can find: a net body, or a helper node under one.
+func _node_ref(n: Node) -> Variant:
+	if n == null or not is_instance_valid(n):
+		return null
+	var body: Node = n
+	var local := Transform3D()
+	if not (n is RigidBody3D) and n.get_parent() is RigidBody3D:
+		body = n.get_parent()
+		local = (n as Node3D).transform
+	var root := body
+	while root and not root.has_meta("net_id"):
+		root = root.get_parent()
+	if root == null:
+		return null
+	var idx := bodies_of(root).find(body)
+	if idx < 0:
+		return null
+	if body == n:
+		return ["@b", int(root.get_meta("net_id")), idx]
+	return ["@s", int(root.get_meta("net_id")), idx, local]
+
+func _node_from(r) -> Node:
+	if not (r is Array) or r.size() < 3:
+		return null
+	var root = objs.get(int(r[1]))
+	if root == null or not is_instance_valid(root):
+		return null
+	var bl := bodies_of(root)
+	if int(r[2]) >= bl.size():
+		return null
+	var body: Node3D = bl[int(r[2])]
+	if String(r[0]) == "@b":
+		return body
+	var h := Node3D.new()
+	body.add_child(h)
+	h.transform = r[3]
+	return h
+
+var fx_seen := {}   # (tests) what effects arrived
+
+func _recv_fx(e: Array) -> void:
+	fx_seen[String(e[0]) + ":" + (String(e[1]) if e.size() > 1 and e[1] is String else "")] = true
+	match String(e[0]):
+		"s":
+			var sfx := get_tree().get_first_node_in_group("sfx")
+			if sfx:
+				sfx.play_local(String(e[1]), e[2], float(e[3]), float(e[4]))
+		"f":
+			var g = objs.get(int(e[1]))
+			if g and is_instance_valid(g) and g.has_method("show_flash"):
+				var a: Array = e[2]
+				g.show_flash(a[0], a[1])
+		"b":
+			var blood := get_tree().get_first_node_in_group("blood")
+			if blood == null:
+				return
+			var args := []
+			for a in e[2]:
+				if a is Array and a.size() > 0 and (String(a[0]) == "@b" or String(a[0]) == "@s"):
+					args.append(_node_from(a))
+				else:
+					args.append(a)
+			var was_green: bool = blood.green
+			blood.green = bool(e[3])
+			blood._from_net = true
+			blood.callv(String(e[1]), args)
+			blood._from_net = false
+			blood.green = was_green

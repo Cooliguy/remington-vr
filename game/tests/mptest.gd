@@ -85,6 +85,14 @@ func _run() -> void:
 		f2.close()
 		ok = await _wait(func(): return m4.mag() and m4.mag().rounds < 10, 900)
 		check("host: guest's trigger fired the M4", ok, "rounds=%d" % (m4.mag().rounds if m4.mag() else -1))
+		# blood on a dummy bone
+		await frames(60)
+		var dm: Node = _find("dummy")
+		var bone: Node3D = dm.bones["chest"]
+		get_tree().get_first_node_in_group("blood").bullet_wound(bone.global_position, Vector3(0, 0, -1), Vector3(0, 0, 1), bone)
+		var f3 := FileAccess.open("/tmp/mp_blood", FileAccess.WRITE)
+		f3.store_string(str(int(dm.get_meta("net_id"))))
+		f3.close()
 		await frames(300)
 	else:
 		var code := ""
@@ -156,6 +164,20 @@ func _run() -> void:
 		rc.floats["trigger"] = 0.0
 		ok = await _wait(func(): return m4.mag() != null and m4.mag().rounds < 10, 600)
 		check("guest: my shot shows up (mag count from the host)", ok, "rounds=%d" % (m4.mag().rounds if m4.mag() else -1))
+		await frames(20)
+		check("guest: hears the host's M4 shot + sees the muzzle flash", main.sync.fx_seen.has("s:m4_shot") and main.sync.fx_seen.has("f:"), str(main.sync.fx_seen.keys()))
+		var blood = get_tree().get_first_node_in_group("blood")
+		var sc0: int = blood.splat_count()
+		ok = await _wait(func(): return FileAccess.file_exists("/tmp/mp_blood"), 900)
+		await frames(30)
+		var dmid := int(FileAccess.get_file_as_string("/tmp/mp_blood")) if ok else -1
+		var dm = main.sync.objs.get(dmid)
+		var on_bone := false
+		if dm:
+			for c in dm.bones["chest"].get_children():
+				if c is MeshInstance3D and c.mesh is QuadMesh:
+					on_bone = true
+		check("guest: host's blood wound shows up, stuck to the right dummy bone", blood.splat_count() > sc0 and on_bone, "splats %d -> %d on_bone=%s" % [sc0, blood.splat_count(), on_bone])
 		rc.floats["grip"] = 0.0
 		await frames(60)
 	print("==== MPTEST %s ====" % role)

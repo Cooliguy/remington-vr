@@ -365,6 +365,10 @@ func _fire() -> void:
 	# recoil: backwards shove applied above the centre of mass -> muzzle climbs
 	var b := global_transform.basis
 	apply_impulse(b.z * 6.5, b * Vector3(0, 0.07, 0.0))
+	show_flash(sup)
+
+## Muzzle flash (also replayed on guests' copies).
+func show_flash(sup := false, _i := 0) -> void:
 	_flash_t = 0.05
 	_flash.position = MUZZLE + Vector3(0, 0, -0.05 - (0.17 if sup else 0.0))
 	_flash.scale = Vector3.ONE * (0.35 if sup else 1.0)
@@ -372,6 +376,9 @@ func _fire() -> void:
 	_flash.rotation.z = randf() * TAU
 	_flash_light.light_energy = 1.5 if sup else 6.0
 	_flash_light.visible = true
+	var _sy := get_tree().get_first_node_in_group("sync")
+	if _sy:
+		_sy.fx_flash(self, [sup, 0])
 
 func _physics_process(delta: float) -> void:
 	_load_cd = maxf(0.0, _load_cd - delta)

@@ -68,7 +68,22 @@ func _ready() -> void:
 func has_sound(id: String) -> bool:
 	return COMBOS.has(id) or (_streams.has(id) and not _streams[id].is_empty())
 
+var _sync: Node = null
+var _from_net := false
+
+## Online: the host's sounds go to everyone; a guest only plays sounds from the host (its copies of
+## the world would double them) plus its own local ones via play_local().
 func play(id: String, pos: Vector3, volume_db := 0.0, pitch := 1.0) -> void:
+	if _sync == null or not is_instance_valid(_sync):
+		_sync = get_tree().get_first_node_in_group("sync")
+	if _sync and _sync.net.online() and not _from_net:
+		if _sync.net.is_host:
+			_sync.fx_sound(id, pos, volume_db, pitch)
+		else:
+			return
+	play_local(id, pos, volume_db, pitch)
+
+func play_local(id: String, pos: Vector3, volume_db := 0.0, pitch := 1.0) -> void:
 	if COMBOS.has(id):
 		for layer in COMBOS[id]:
 			_play_one(String(layer[0]), pos, volume_db + float(layer[1]), pitch)

@@ -423,10 +423,17 @@ func _fire(i: int) -> void:
 	_sfx("sg_shot", muzzle, 4.0)
 	var b := global_transform.basis
 	apply_impulse(b.z * 11.0, b * Vector3(0, 0.06, -0.1))
+	show_flash(false, i)
+
+## Muzzle flash (also replayed on guests' copies).
+func show_flash(_sup := false, i := 0) -> void:
 	_flash_t = 0.06
 	_flash.position = muzzle_local(i) + Vector3(0, 0, -0.07)
 	_flash.rotation.z = randf() * TAU
 	_flash.visible = true
+	var _sy := get_tree().get_first_node_in_group("sync")
+	if _sy:
+		_sy.fx_flash(self, [false, i])
 
 # ------------------------------------------------------------------ frame
 
