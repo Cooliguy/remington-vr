@@ -393,6 +393,7 @@ func show_flash(sup := false, _i := 0) -> void:
 	_flash.rotation.z = randf() * TAU
 	_flash_light.light_energy = 1.5 if sup else 6.0
 	_flash_light.visible = true
+	preload("res://game/weapons/gun_feel.gd").shot(self)
 	var _sy := get_tree().get_first_node_in_group("sync")
 	if _sy:
 		_sy.fx_flash(self, [sup, 0])
@@ -419,7 +420,12 @@ func _physics_process(delta: float) -> void:
 				_apply_visuals()
 				break
 
+var _ammo_label: Label3D
+
 func _process(delta: float) -> void:
+	if _ammo_label == null:
+		_ammo_label = preload("res://game/weapons/gun_feel.gd").add_counter(self)
+	preload("res://game/weapons/gun_feel.gd").update_counter(self, _ammo_label)
 	if _flash_t > 0.0:
 		_flash_t -= delta
 		if _flash_t <= 0.0:
@@ -482,3 +488,7 @@ func update_bipod() -> void:
 	elif _bipod_shape:
 		_bipod_shape.queue_free()
 		_bipod_shape = null
+
+## On-gun readout: chambered + magazine.
+func ammo_text() -> String:
+	return "%d+%d" % [1 if chamber == LIVE else 0, mag]

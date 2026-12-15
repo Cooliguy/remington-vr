@@ -72,6 +72,9 @@ func _ready() -> void:
 	var spg = Spawn.spawn("spawngun", self, Transform3D(Basis(), player.head_position()))
 	holsters.store(spg, "hip_r")
 	player.wrist_menu.enabled = false
+	var wd = load("res://game/core/wrist_display.gd").new()
+	wd.setup(player, player.left_hand)
+	add_child(wd)
 	# PC without a headset: keyboard + mouse drive the hands (not in automated tests)
 	var args := OS.get_cmdline_user_args()
 	if not xr_active and DisplayServer.get_name() != "headless" and not "--selftest" in args \

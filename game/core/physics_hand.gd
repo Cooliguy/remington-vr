@@ -35,6 +35,74 @@ var controller: Node3D
 var aim_controller: Node3D = null   # optional XRController3D on the "aim" pose
 var holsters_node: Node = null      # this hand's player's holsters (several players -> several)
 var grab_filter := Callable()       # optional: func(root) -> bool, may this hand grab it? (guests)
+# virtual stock + recoil (grip hand of a two-handed / shouldered gun)
+var stocked := false
+var _vs_basis := Basis()
+var _vs_have := false
+var _vs_tick := -1
+var _recoil_rot := 0.0
+var _recoil_back := 0.0
+const GunFeel := preload("res://game/weapons/gun_feel.gd")
+
+## Muzzle flip + push-back that springs back over ~0.15 s.
+func add_recoil(rot: float, back: float) -> void:
+	_recoil_rot = minf(_recoil_rot + rot, 0.45)
+	_recoil_back = minf(_recoil_back + back, 0.09)
+
+## Controller rumble (no-op on fake controllers / guests' stand-ins).
+func haptic(amp: float, dur: float, freq := 80.0) -> void:
+	if controller and controller.has_method("trigger_haptic_pulse"):
+		controller.trigger_haptic_pulse("haptic", freq, clampf(amp, 0.0, 1.0), dur, 0.0)
+
+## Two hands on a gun: it aims from the grip hand toward the support hand (and pivots on the
+## shoulder when the stock is shouldered). Smoothed by weight so heavy guns swing slower.
+func _virtual_stock(t: Transform3D) -> Transform3D:
+	var gun = held
+	var fh = gun.get("fore_hand")
+	if fh == null or not is_instance_valid(fh) or fh == self:
+		_vs_have = false
+		stocked = false
+		return t
+	var grip_l: Vector3 = gun.grip_local().origin
+	var fore_l: Vector3 = (gun as Node3D).to_local((fh as Node3D).global_position)
+	var support: Vector3 = fh.ctrl_xform().origin
+	var b0 := t.basis.orthonormalized()
+	var prof := GunFeel.profile(gun)
+	var butt_l: Vector3 = prof.butt
+	stocked = false
+	var want := Basis()
+	var pos := t.origin
+	var pl := get_tree().get_first_node_in_group("player")
+	if butt_l != Vector3.ZERO and pl and pl.has_method("head_position") and get_meta("remote_peer", 0) == 0:
+		var cam: Basis = pl.camera.global_transform.basis
+		var side := -1.0 if (pl.get("left_hand") == self) else 1.0
+		var shoulder: Vector3 = pl.head_position() - Vector3.UP * 0.17 + cam.x * 0.15 * side - cam.z * 0.02
+		var butt_w: Vector3 = (gun as Node3D).global_transform * butt_l
+		stocked = butt_w.distance_to(shoulder) < 0.13
+		if stocked:
+			var v := (fore_l - butt_l).normalized()
+			var d := (support - shoulder).normalized()
+			want = Basis(Quaternion((b0 * v).normalized(), d)) * b0
+			pos = shoulder + want * (grip_l - butt_l)
+	if not stocked:
+		var v2 := (fore_l - grip_l)
+		var d2 := (support - t.origin)
+		if v2.length() < 0.05 or d2.length() < 0.05:
+			return t
+		want = Basis(Quaternion((b0 * v2.normalized()).normalized(), d2.normalized())) * b0
+	# weight smoothing (once per physics tick)
+	var tick := Engine.get_physics_frames()
+	if not _vs_have:
+		_vs_basis = want
+		_vs_have = true
+	elif tick != _vs_tick:
+		var mass: float = maxf((gun as RigidBody3D).mass, 0.5)
+		var k := clampf(get_physics_process_delta_time() * (45.0 / mass) * (0.7 if stocked else 1.0), 0.05, 1.0)
+		_vs_basis = Basis(Quaternion(_vs_basis.orthonormalized()).slerp(Quaternion(want.orthonormalized()), k))
+	_vs_tick = tick
+	t.basis = _vs_basis
+	t.origin = pos
+	return t
 var side := 1.0
 var visual: Node3D
 var grab_area: Area3D
@@ -206,6 +274,14 @@ func snap_to_controller() -> void:
 
 func _target_transform() -> Transform3D:
 	var t: Transform3D = ctrl_xform()
+	if held_kind == "grip" and is_instance_valid(held) and held.has_method("grip_local") and held.get("fore_hand") != null:
+		t = _virtual_stock(t)
+	else:
+		_vs_have = false
+		stocked = false
+	if _recoil_rot > 0.0005 or _recoil_back > 0.0005:
+		t.basis = t.basis * Basis(Vector3.RIGHT, _recoil_rot)
+		t.origin += t.basis.z.normalized() * _recoil_back
 	if held_kind == "bolt" and is_instance_valid(held):
 		t.origin = held.bolt_knob_global()
 	elif held_kind == "part" and is_instance_valid(held):
@@ -293,6 +369,9 @@ func _drive_held(delta: float) -> void:
 	held.apply_torque(tq.limit_length(HELD_MAX_TORQUE))
 
 func _physics_process(delta: float) -> void:
+	var dec := exp(-delta * 14.0)
+	_recoil_rot *= dec
+	_recoil_back *= dec
 	if controller == null:
 		return
 	var grip: float = controller.get_float("grip")
@@ -429,6 +508,7 @@ func try_grab(skip_pouch := false) -> void:
 					_extra_exception = body
 		gun.on_hand_grab(self, kind)
 		grabbed.emit(gun, kind)
+		haptic(0.25, 0.025, 160.0)
 		return
 
 	# 2) any dynamic body (props, rounds, ragdoll parts)
@@ -455,6 +535,7 @@ func try_grab(skip_pouch := false) -> void:
 		best_body.freeze = true
 		best_body.on_hand_grab(self, held_kind)
 		grabbed.emit(best_body, held_kind)
+		haptic(0.2, 0.02, 160.0)
 		return
 	elif best_body.has_meta("ragdoll_part"):
 		hold_curl = 0.75

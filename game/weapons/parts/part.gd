@@ -399,6 +399,8 @@ func _lines_up(h: Node3D, m: Dictionary) -> bool:
 # ------------------------------------------------------------------ mounting
 
 func attach_to(p_host: Node3D, p_mount: String, p_progress := 1.0) -> void:
+	if held_by != null and is_instance_valid(held_by) and held_by.has_method("haptic"):
+		held_by.haptic(0.45, 0.03, 140.0)
 	host = p_host
 	mount_name = p_mount
 	progress = p_progress

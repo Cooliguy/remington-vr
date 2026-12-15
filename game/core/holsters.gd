@@ -9,8 +9,8 @@ extends Node3D
 const PartScript := preload("res://game/weapons/parts/part.gd")
 const Spawn := preload("res://game/content/spawnables.gd")
 
-const BIG_GUNS := ["remington", "m4", "shotgun"]
-const SNAP_BIG := 0.32
+const BIG_GUNS := ["remington700", "m4", "shotgun"]
+const SNAP_BIG := 0.26
 const SNAP_LIGHT := 0.2
 const POUCH_REACH := 0.1
 
@@ -250,12 +250,18 @@ func _on_released(b: RigidBody3D, kind: String, hand: Node) -> void:
 	for n in slots:
 		if slots[n].big != big or slots[n].item != null:
 			continue
+		# back slots only take it when your hand is really reaching behind the shoulder
+		# (letting go of a rifle while aiming must never stow it)
+		if n.begins_with("back") and (at - f.head).dot(f.fwd) > -0.02:
+			continue
 		var d := slot_xform(n, f).origin.distance_to(at)
 		if d < bd:
 			bd = d
 			best = n
 	if best != "":
 		call_deferred("store", item, best)
+		if hand.has_method("haptic"):
+			hand.haptic(0.35, 0.04, 90.0)
 
 func store(item: RigidBody3D, n: String) -> void:
 	if not is_instance_valid(item) or slots[n].item != null:

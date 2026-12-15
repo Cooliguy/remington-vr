@@ -16,7 +16,7 @@ const SENS := 0.0022
 ## rear sight / scope). The gun is brought up so this point sits exactly at the camera.
 const ADS_EYE := {
 	"m4": Vector3(0.0, 0.054, 0.27),
-	"remington": Vector3(0.0, 0.088, 0.42),
+	"remington700": Vector3(0.0, 0.088, 0.42),
 	"remington_irons": Vector3(0.0, 0.032, 0.42),
 	"shotgun": Vector3(0.0, 0.026, 0.21),
 }
@@ -166,7 +166,7 @@ func _physics_process(delta: float) -> void:
 	var gg := _held_gun()
 	if gg and gg.has_method("grip_local"):
 		var key := String(gg.get_meta("gun", ""))
-		if key == "remington" and gg.has_method("mount_item") and gg.mount_item("top_rail") == null:
+		if key == "remington700" and gg.has_method("mount_item") and gg.mount_item("top_rail") == null:
 			key = "remington_irons"
 		if ADS_EYE.has(key):
 			# hand = camera * (grip - eye): puts the gun's eye point on the camera, gun along the view

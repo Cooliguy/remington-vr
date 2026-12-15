@@ -627,6 +627,13 @@ func _process(delta: float) -> void:
 			_apply_targets(id, k)
 		# what I hold rides my own hand right away (no round trip)
 		var hands := [player.left_hand, player.right_hand]
+		for id in objs:
+			var o = objs[id]
+			if is_instance_valid(o) and o.has_meta("held_here"):
+				o.remove_meta("held_here")
+		for p in _pins:
+			if p != null and objs.has(int(p[0])) and is_instance_valid(objs[int(p[0])]):
+				objs[int(p[0])].set_meta("held_here", true)
 		for i in 2:
 			var p = _pins[i]
 			if p == null:
@@ -716,6 +723,10 @@ func _recv_fx(e: Array) -> void:
 			if g and is_instance_valid(g) and g.has_method("show_flash"):
 				var a: Array = e[2]
 				g.show_flash(a[0], a[1])
+				# my own hand holds it: feel the kick + rumble locally
+				for i in 2:
+					if _pins[i] != null and int(_pins[i][0]) == int(e[1]):
+						preload("res://game/weapons/gun_feel.gd").shot_local(g, [player.left_hand, player.right_hand][i])
 		"b":
 			var blood := get_tree().get_first_node_in_group("blood")
 			if blood == null:

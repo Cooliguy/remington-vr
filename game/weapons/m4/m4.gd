@@ -250,6 +250,7 @@ func show_flash(suppressed := false, _i := 0) -> void:
 	_flash_light.global_position = mz.origin
 	_flash_light.light_energy = 1.2 if suppressed else 5.0
 	_flash_light.visible = true
+	preload("res://game/weapons/gun_feel.gd").shot(self)
 	var _sy := get_tree().get_first_node_in_group("sync")
 	if _sy:
 		_sy.fx_flash(self, [suppressed, 0])
@@ -564,7 +565,12 @@ func _physics_process(delta: float) -> void:
 				c.progress = CHARGE_STROKE
 			c._place()
 
+var _ammo_label: Label3D
+
 func _process(delta: float) -> void:
+	if _ammo_label == null:
+		_ammo_label = preload("res://game/weapons/gun_feel.gd").add_counter(self)
+	preload("res://game/weapons/gun_feel.gd").update_counter(self, _ammo_label)
 	if _flash_t > 0.0:
 		_flash_t -= delta
 		if _flash_t <= 0.0:
@@ -623,3 +629,8 @@ func assemble_default(spawn: Callable) -> void:
 	var m = spawn.call("mag")
 	m.seat_on(self, "mag")
 	_update_barrel_shapes()
+
+## On-gun readout: chambered + magazine.
+func ammo_text() -> String:
+	var m = mag()
+	return "%d+%s" % [1 if chamber == LIVE else 0, str(m.rounds) if m else "-"]

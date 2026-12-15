@@ -446,6 +446,7 @@ func show_flash(_sup := false, i := 0) -> void:
 	_flash.position = muzzle_local(i) + Vector3(0, 0, -0.07)
 	_flash.rotation.z = randf() * TAU
 	_flash.visible = true
+	preload("res://game/weapons/gun_feel.gd").shot(self)
 	var _sy := get_tree().get_first_node_in_group("sync")
 	if _sy:
 		_sy.fx_flash(self, [false, i])
@@ -463,7 +464,12 @@ func _physics_process(delta: float) -> void:
 	_check_load()
 	_apply_visuals()
 
+var _ammo_label: Label3D
+
 func _process(delta: float) -> void:
+	if _ammo_label == null:
+		_ammo_label = preload("res://game/weapons/gun_feel.gd").add_counter(self)
+	preload("res://game/weapons/gun_feel.gd").update_counter(self, _ammo_label)
 	if _flash_t > 0.0:
 		_flash_t -= delta
 		if _flash_t <= 0.0:
@@ -494,3 +500,10 @@ func _apply_visuals() -> void:
 		var rest: Transform3D = cs.get_meta("rest")
 		cs.transform = Transform3D(hb, HINGE) * Transform3D(Basis(), -HINGE) * rest
 	_bar_area.transform = Transform3D(hb, HINGE) * Transform3D(Basis(), Vector3(0, -0.02, -0.19) - HINGE)
+
+## On-gun readout: loaded barrels (R L).
+func ammo_text() -> String:
+	var t := ""
+	for i in 2:
+		t += ("●" if chambers[i] == LIVE else ("○" if chambers[i] == SPENT else "·"))
+	return t if latched else "OPEN " + t

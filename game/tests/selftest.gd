@@ -21,6 +21,8 @@ func _ready() -> void:
 
 func check(name: String, ok: bool, info := "") -> void:
 	results.append(("PASS " if ok else "FAIL ") + name + ("  " + info if info != "" else ""))
+	if OS.get_cmdline_user_args().has("--trace"):
+		print("CHECK ", name)
 	if not ok:
 		failed += 1
 
@@ -397,6 +399,7 @@ func _run() -> void:
 	await _spawngun_tests()
 	await _cleanup_tests()
 	await _comfort_tests()
+	await _feel_tests()
 
 	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
@@ -990,6 +993,7 @@ func _holster_tests() -> void:
 	rc.floats["grip"] = 1.0
 	await frames(3)
 	check("HOL: grab M4", rh.held == m4, str(rh.held))
+	await _unstow_all_but_spawngun()
 	var slot: Vector3 = hm.slot_xform("back_r").origin
 	var p0: Vector3 = rc.global_position
 	for k in 20:
@@ -1201,3 +1205,73 @@ func _comfort_tests() -> void:
 	check("holster position saved to the headset", cf.load(st.PATH) == OK and (cf.get_value("holsters", "offsets", {}) as Dictionary).has("hip_l"))
 	hm.reset_offsets()
 	st.save()
+
+# ======================================================================= virtual stock, recoil, counter
+## Earlier tests can legitimately stow a gun (a test hand let go of it behind the shoulder).
+func _unstow_all_but_spawngun() -> void:
+	var hm := get_tree().get_first_node_in_group("holsters")
+	for n in hm.slots:
+		var it = hm.slots[n].item
+		if it != null and not it.has_meta("spawn_gun"):
+			hm.unholster(it)
+			it.global_position = player.head_position() + Vector3(0.6, -0.5, -0.8)
+	await frames(2)
+
+func _feel_tests() -> void:
+	await _unstow_all_but_spawngun()
+	var m4: RigidBody3D = null   # (the Remington: the M4 lost its barrel in an earlier test)
+	for g in get_tree().get_nodes_in_group("guns"):
+		if g.get_meta("gun", "") == "remington700":
+			m4 = g
+	var rc: Node3D = player.right_ctrl
+	var lc: Node3D = player.left_ctrl
+	var rh: RigidBody3D = player.right_hand
+	var lh: RigidBody3D = player.left_hand
+	rh.release(); lh.release()
+	rc.floats["grip"] = 0.0; lc.floats["grip"] = 0.0; rc.floats["trigger"] = 0.0
+	await frames(5)
+	var hold := Transform3D(Basis.looking_at(Vector3(0, 0, -1), Vector3.UP), Vector3(1.2, 1.3, -0.2))
+	m4.global_transform = hold * m4.grip_local().affine_inverse()
+	m4.linear_velocity = Vector3.ZERO
+	rc.global_transform = hold
+	rh.snap_to_controller()
+	await frames(2)
+	rc.floats["grip"] = 1.0
+	await frames(4)
+	var fore: Area3D = null
+	for a in m4.find_children("*", "Area3D", true, false):
+		if a.get_meta("grab_point", "") == "fore" and a.get_meta("owner", null) == m4:
+			fore = a
+	lc.global_transform = Transform3D(hold.basis, fore.global_position)
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(10)
+	check("FEEL: two hands on the Remington", rh.held == m4 and lh.held == m4 and m4.fore_hand == lh, "%s %s" % [rh.held_kind, lh.held_kind])
+	await frames(30)
+	# swing the support hand 20 cm to the left: the gun should come round to point at it
+	var lc0: Vector3 = lc.global_position
+	for k in 20:
+		lc.global_position = lc0 + Vector3(-0.01 * (k + 1), 0, 0)
+		await frames(1)
+	await frames(60)
+	var line: Vector3 = (lc.global_position - rc.global_position).normalized()
+	var gun_line: Vector3 = (m4.global_transform.basis * (m4.to_local(lh.global_position) - m4.grip_local().origin)).normalized()
+	var ang := rad_to_deg(line.angle_to(gun_line))
+	check("FEEL: virtual stock - gun aims from grip hand to support hand", ang < 8.0, "%.1f deg off" % ang)
+	# ammo counter
+	m4.flat_reload()
+	await frames(5)
+	var lbl: Label3D = m4.get("_ammo_label")
+	check("FEEL: ammo counter on the gun while held", lbl != null and lbl.visible and lbl.text.begins_with("1+"), lbl.text if lbl else "none")
+	# shot -> recoil kick in the grip hand
+	rc.floats["trigger"] = 1.0
+	await frames(2)
+	var kick: float = rh._recoil_rot
+	rc.floats["trigger"] = 0.0
+	await frames(30)
+	check("FEEL: firing kicks the muzzle up (less with two hands) and it settles", kick > 0.01 and kick < 0.1 and rh._recoil_rot < kick * 0.2, "kick %.3f -> %.4f" % [kick, rh._recoil_rot])
+	rc.floats["grip"] = 0.0
+	lc.floats["grip"] = 0.0
+	await frames(10)
+	check("FEEL: counter hides when put down", not lbl.visible)
