@@ -61,40 +61,89 @@ func setup_hands(hands: Array) -> void:
 
 # ------------------------------------------------------------------ body frame
 
+## Default slot spots in the body frame (x right, y up from the eyes, z forward); "_l" mirrors x.
+const BASE := {
+	"back": Vector3(0.16, -0.3, -0.17),
+	"chest": Vector3(0.1, -0.36, 0.15),
+	"hip": Vector3(0.21, -0.8, 0.02),
+}
+const POUCH := Vector3(0.09, -0.62, 0.14)
+
+var adjust_mode := false      # settings: grab a slot marker and move it
+var _torso_yaw := 0.0
+var _torso_init := false
+var _torso_tick := -1
+var _drag := {}               # hand -> slot name being moved
+
+func _settings() -> Node:
+	return get_tree().get_first_node_in_group("settings") if is_inside_tree() else null
+
+func _lefty() -> bool:
+	var st := _settings()
+	return st != null and st.left_handed and player != null and player.get("xr_active") != null
+
+## Body frame: eye position + a torso yaw that lags the head (look around without your hips
+## swinging along; it catches up when you turn past ~35 degrees or keep looking one way).
 func _frame() -> Dictionary:
 	var head: Vector3 = player.head_position()
 	var cam: Basis = player.camera.global_transform.basis
 	var fwd := -cam.z
 	fwd.y = 0.0
 	if fwd.length() < 0.01:
+		fwd = -cam.y if cam.y.y < 0 else cam.y   # looking straight up/down
+		fwd.y = 0.0
+	if fwd.length() < 0.01:
 		fwd = Vector3.FORWARD
 	fwd = fwd.normalized()
-	var right := fwd.cross(Vector3.UP).normalized()
-	return {"head": head, "fwd": fwd, "right": right}
+	var head_yaw := atan2(-fwd.x, -fwd.z)
+	var tick := Engine.get_physics_frames()
+	if not _torso_init or not player.has_method("calibrate_height"):
+		_torso_yaw = head_yaw
+		_torso_init = true
+	elif tick != _torso_tick:
+		_torso_tick = tick
+		var d := wrapf(head_yaw - _torso_yaw, -PI, PI)
+		if absf(d) > deg_to_rad(35.0):
+			_torso_yaw += d - signf(d) * deg_to_rad(35.0)
+		_torso_yaw += wrapf(head_yaw - _torso_yaw, -PI, PI) * clampf(get_physics_process_delta_time() * 1.2, 0.0, 1.0)
+	var tf := Vector3(-sin(_torso_yaw), 0.0, -cos(_torso_yaw))
+	var right := tf.cross(Vector3.UP).normalized()
+	return {"head": head, "fwd": tf, "right": right}
+
+## Slot offset in the body frame (defaults + the player's own adjustment, mirrored for lefties).
+func slot_local(n: String) -> Vector3:
+	var kind := n.split("_")[0]
+	var side := -1.0 if n.ends_with("_l") else 1.0
+	var b: Vector3 = BASE[kind]
+	var p := Vector3(b.x * side, b.y, b.z)
+	var st := _settings()
+	if st and st.holster_offsets.has(n):
+		p += st.holster_offsets[n]
+	if _lefty():
+		p.x = -p.x
+	return p
+
+func _to_world(f: Dictionary, l: Vector3) -> Vector3:
+	return f.head + f.right * l.x + Vector3.UP * l.y + f.fwd * l.z
 
 ## Where an item's grip point sits in slot n, and which way it points.
 func slot_xform(n: String, f: Dictionary = {}) -> Transform3D:
 	if f.is_empty():
 		f = _frame()
-	var head: Vector3 = f.head
 	var fwd: Vector3 = f.fwd
 	var right: Vector3 = f.right
-	var side := -1.0 if n.ends_with("_l") else 1.0
-	var pos: Vector3
-	var z: Vector3   # item +Z (= backwards from the muzzle/blade)
-	var y: Vector3   # item +Y (= top of the gun)
+	var l := slot_local(n)
+	var side := signf(l.x) if absf(l.x) > 0.001 else 1.0
+	var pos := _to_world(f, l)
+	var z: Vector3
+	var y: Vector3
 	if n.begins_with("back"):
-		# slung on the back of the shoulder: grip right behind the shoulder, stock up past it,
-		# barrel hanging down the back (reach over your shoulder and grab)
-		pos = head + Vector3(0, -0.3, 0) - fwd * 0.17 + right * side * 0.16
 		z = (Vector3.UP + right * side * 0.22 - fwd * 0.12).normalized()
 		y = -fwd
 	elif n.begins_with("chest"):
-		pos = head + Vector3(0, -0.36, 0) + fwd * 0.15 + right * side * 0.1
 		z = (Vector3.UP - right * side * 0.35).normalized()
 		y = fwd
-	else:   # hips
-		pos = head + Vector3(0, -0.8, 0) + fwd * 0.02 + right * side * 0.21
+	else:
 		z = Vector3.UP
 		y = fwd if side > 0 else -fwd
 	var x := y.cross(z).normalized()
@@ -104,7 +153,54 @@ func slot_xform(n: String, f: Dictionary = {}) -> Transform3D:
 func pouch_global(f: Dictionary = {}) -> Vector3:
 	if f.is_empty():
 		f = _frame()
-	return f.head + Vector3(0, -0.62, 0) + f.fwd * 0.14 + f.right * 0.09
+	var p := POUCH
+	if _lefty():
+		p.x = -p.x
+	return _to_world(f, p)
+
+# ------------------------------------------------------------------ moving slots (settings)
+
+func set_adjust_mode(on: bool) -> void:
+	adjust_mode = on
+	_drag.clear()
+
+func reset_offsets() -> void:
+	var st := _settings()
+	if st:
+		st.holster_offsets = {}
+		st.save()
+
+func _adjust(f: Dictionary) -> void:
+	var st := _settings()
+	for h in [player.left_hand, player.right_hand]:
+		if h == null or is_instance_valid(h.held):
+			continue   # (the hand holding the spawn gun isn't dragging anything)
+		var gripping: bool = h.controller.get_float("grip") > 0.6
+		if gripping and not _drag.has(h):
+			var best := ""
+			var bd := 0.12
+			for n in slots:
+				var d := slot_xform(n, f).origin.distance_to(h.global_position)
+				if d < bd:
+					bd = d
+					best = n
+			if best != "":
+				_drag[h] = best
+		elif not gripping and _drag.has(h):
+			_drag.erase(h)
+			if st:
+				st.save()
+		if _drag.has(h) and st:
+			var n: String = _drag[h]
+			# hand position back into the body frame -> new offset from the default spot
+			var rel: Vector3 = h.global_position - f.head
+			var l := Vector3(rel.dot(f.right), rel.y, rel.dot(f.fwd))
+			if _lefty():
+				l.x = -l.x
+			var kind := n.split("_")[0]
+			var side := -1.0 if n.ends_with("_l") else 1.0
+			var b: Vector3 = BASE[kind]
+			st.holster_offsets[n] = l - Vector3(b.x * side, b.y, b.z)
 
 # ------------------------------------------------------------------ classification
 
@@ -304,6 +400,10 @@ func _process(_delta: float) -> void:
 			if slots[n].big == big and slots[n].item == null:
 				var d := slot_xform(n, f).origin.distance_to(h.global_position)
 				showing[n] = minf(showing.get(n, 9.0), d)
+	if adjust_mode:
+		_adjust(f)
+		for n in slots:
+			showing[n] = 0.0 if _drag.values().has(n) else 0.5
 	for n in slots:
 		var m: MeshInstance3D = slots[n].marker
 		m.visible = showing.has(n) and showing[n] < 0.6

@@ -21,6 +21,24 @@ var _snap_ready := true
 var _left_aim: XRController3D = null
 var _right_aim: XRController3D = null
 var _fall_v := 0.0
+var _crouch := false
+var _crouch_y := 0.0
+var _crouch_click := false
+const CROUCH_DROP := 0.45
+
+func _settings() -> Node:
+	return get_tree().get_first_node_in_group("settings")
+
+## Seated: lift the play space so your eyes sit at standing height. Standing: back to real height.
+func calibrate_height() -> void:
+	var st := _settings()
+	if st == null:
+		return
+	if st.seated:
+		st.height_offset = st.EYE_HEIGHT - camera.position.y
+	else:
+		st.height_offset = 0.0
+	st.save()
 
 func setup(world: Node3D, p_xr_active: bool) -> void:
 	xr_active = p_xr_active
@@ -113,8 +131,21 @@ func _physics_process(delta: float) -> void:
 	if xr_active and off.length() > 0.001:
 		origin.global_position -= off
 
+	var st := _settings()
+	var lefty: bool = st != null and st.left_handed
+	var move_ctrl: Node3D = right_ctrl if lefty else left_ctrl
+	var turn_ctrl: Node3D = left_ctrl if lefty else right_ctrl
+	# play-space height: seated lift + crouch toggle (click the turning stick)
+	var click: bool = turn_ctrl.is_button_pressed("primary_click")
+	if click and not _crouch_click:
+		_crouch = not _crouch
+	_crouch_click = click
+	_crouch_y = move_toward(_crouch_y, -CROUCH_DROP if _crouch else 0.0, delta * 2.5)
+	if xr_active:
+		origin.position.y = (st.height_offset if st else 0.0) + _crouch_y
+
 	var move := Vector3.ZERO
-	var stick: Vector2 = left_ctrl.get_vector2("primary")
+	var stick: Vector2 = move_ctrl.get_vector2("primary")
 	if stick.length() > 0.15:
 		var fwd := -camera.global_transform.basis.z
 		fwd.y = 0.0
@@ -129,10 +160,14 @@ func _physics_process(delta: float) -> void:
 	velocity = Vector3(move.x, _fall_v, move.z) + (off / delta if xr_active else Vector3.ZERO)
 	move_and_slide()
 
-	var turn: float = right_ctrl.get_vector2("primary").x
-	if _snap_ready and absf(turn) > 0.7:
+	var turn: float = turn_ctrl.get_vector2("primary").x
+	if st != null and st.turn_mode == "smooth":
+		if absf(turn) > 0.15:
+			var k := (absf(turn) - 0.15) / 0.85 * signf(turn)
+			_snap_turn(-deg_to_rad(st.smooth_deg_s) * k * delta)
+	elif _snap_ready and absf(turn) > 0.7:
 		_snap_ready = false
-		_snap_turn(-SNAP_ANGLE * signf(turn))
+		_snap_turn(-deg_to_rad(st.snap_deg if st else 30.0) * signf(turn))
 	elif absf(turn) < 0.3:
 		_snap_ready = true
 

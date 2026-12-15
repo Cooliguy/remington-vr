@@ -396,6 +396,7 @@ func _run() -> void:
 	await _holster_tests()
 	await _spawngun_tests()
 	await _cleanup_tests()
+	await _comfort_tests()
 
 	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
@@ -1133,3 +1134,70 @@ func _cleanup_tests() -> void:
 	r._age = r.SPENT_LIFETIME - 0.2
 	await frames(30)
 	check("spent hulls despawn after a while", not is_instance_valid(r))
+
+# ======================================================================= comfort settings
+func _comfort_tests() -> void:
+	var st := get_tree().get_first_node_in_group("settings")
+	var hm := get_tree().get_first_node_in_group("holsters")
+	check("settings exist", st != null)
+	if st == null:
+		return
+	var rc: Node3D = player.right_ctrl
+	var lc: Node3D = player.left_ctrl
+	player.right_hand.release(); player.left_hand.release()
+	rc.floats["grip"] = 0.0; lc.floats["grip"] = 0.0
+	await frames(5)
+	# smooth turn
+	st.turn_mode = "smooth"
+	var y0: float = player.rotation.y
+	rc.vectors["primary"] = Vector2(1, 0)
+	await frames(36)
+	rc.vectors["primary"] = Vector2.ZERO
+	var turned := rad_to_deg(absf(wrapf(player.rotation.y - y0, -PI, PI)))
+	check("smooth turn turns continuously", turned > 30.0 and turned < 90.0, "%.0f deg in 0.5 s" % turned)
+	# left-handed: the left stick turns, the right stick moves
+	st.left_handed = true
+	y0 = player.rotation.y
+	var p0: Vector3 = player.global_position
+	lc.vectors["primary"] = Vector2(1, 0)
+	rc.vectors["primary"] = Vector2(0, 1)
+	await frames(30)
+	lc.vectors["primary"] = Vector2.ZERO
+	rc.vectors["primary"] = Vector2.ZERO
+	check("left-handed: left stick turns, right stick walks", absf(wrapf(player.rotation.y - y0, -PI, PI)) > 0.3 and player.global_position.distance_to(p0) > 0.2, "turn %.2f rad, walked %.2f m" % [absf(wrapf(player.rotation.y - y0, -PI, PI)), player.global_position.distance_to(p0)])
+	st.left_handed = false
+	st.turn_mode = "snap"
+	# crouch toggle on the turning stick click
+	rc.buttons["primary_click"] = true
+	await frames(2)
+	rc.buttons["primary_click"] = false
+	await frames(2)
+	check("clicking the turn stick toggles crouch", player._crouch)
+	rc.buttons["primary_click"] = true
+	await frames(2)
+	rc.buttons["primary_click"] = false
+	await frames(2)
+	check("clicking again stands up", not player._crouch)
+	# move a holster: grab its marker in adjust mode and drag it 12 cm outwards
+	st.holster_offsets = {}
+	hm.set_adjust_mode(true)
+	var before: Vector3 = hm.slot_xform("hip_l").origin
+	lc.global_position = before
+	player.left_hand.snap_to_controller()
+	await frames(3)
+	lc.floats["grip"] = 1.0
+	await frames(3)
+	var f: Dictionary = hm._frame()
+	for k in 12:
+		lc.global_position = before - f.right * 0.01 * (k + 1)
+		await frames(1)
+	await frames(4)
+	lc.floats["grip"] = 0.0
+	await frames(3)
+	hm.set_adjust_mode(false)
+	var after: Vector3 = hm.slot_xform("hip_l").origin
+	check("moved holster slot stays where I put it", after.distance_to(before) > 0.08 and st.holster_offsets.has("hip_l"), "moved %.2f m" % after.distance_to(before))
+	var cf := ConfigFile.new()
+	check("holster position saved to the headset", cf.load(st.PATH) == OK and (cf.get_value("holsters", "offsets", {}) as Dictionary).has("hip_l"))
+	hm.reset_offsets()
+	st.save()

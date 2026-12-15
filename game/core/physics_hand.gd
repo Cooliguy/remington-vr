@@ -385,6 +385,8 @@ func try_grab(skip_pouch := false) -> void:
 		return
 	var palm := global_transform * pose_point(Vector3(0.0, 0.0, -0.015))
 	var hm: Node = holsters_node if holsters_node else get_tree().get_first_node_in_group("holsters")
+	if hm and hm.get("adjust_mode"):
+		return   # grip is moving a holster slot right now
 	# 0) belt ammo pouch: makes a fresh round / mag / shell, then we close on it
 	if hm and not skip_pouch and not grab_filter.is_valid() and hm.pouch_take(self, palm):
 		_grab_after_spawn()

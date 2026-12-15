@@ -10,6 +10,7 @@ const Spawn := preload("res://game/content/spawnables.gd")
 const Sheath := preload("res://game/weapons/knife/sheath.gd")
 const Holsters := preload("res://game/core/holsters.gd")
 const NetScript := preload("res://game/net/net.gd")
+const SettingsScript := preload("res://game/core/settings.gd")
 const SyncScript := preload("res://game/net/sync.gd")
 var sheath: Node3D
 
@@ -27,6 +28,9 @@ func rebuild_offline() -> void:
 
 func _ready() -> void:
 	add_to_group("game")
+	var settings := SettingsScript.new()
+	settings.name = "Settings"
+	add_child(settings)
 	var xr := XRServer.find_interface("OpenXR")
 	xr_active = xr != null and xr.is_initialized()
 	if xr_active:

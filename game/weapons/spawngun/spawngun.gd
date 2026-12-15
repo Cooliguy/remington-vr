@@ -20,7 +20,7 @@ const ENTRIES := [
 	["mag", "M4 MAG"], ["shell12", "12 GA x6"], ["m4_parts", "M4 PARTS"],
 	["scope", "SCOPE"], ["suppressor", "SUPPRESSOR"], ["bipod", "BIPOD"],
 	["laser", "LASER"], ["clean", "CLEAN BLOOD"], ["reset", "RESET SCENE"],
-	["mp", "MULTIPLAYER >"],
+	["mp", "MULTIPLAYER >"], ["settings", "SETTINGS >"],
 ]
 const LETTERS := "ABCDEFGHJKLMNPQRSTUVWXYZ"
 
@@ -150,9 +150,32 @@ func pull() -> void:
 
 # ------------------------------------------------------------------ menu
 
+func _st() -> Node:
+	return get_tree().get_first_node_in_group("settings")
+
+func _holsters_of_holder() -> Node:
+	if grip_hand and grip_hand.get("holsters_node"):
+		return grip_hand.holsters_node
+	return get_tree().get_first_node_in_group("holsters")
+
 func entries() -> Array:
 	if page == "spawn":
 		return ENTRIES
+	if page == "settings":
+		var st := _st()
+		var hm := _holsters_of_holder()
+		if st == null:
+			return [["mp_back", "< BACK"]]
+		return [
+			["set_turn", "TURN: " + ("SMOOTH" if st.turn_mode == "smooth" else "SNAP")],
+			["set_snap", ("SNAP %d°" % int(st.snap_deg)) if st.turn_mode == "snap" else ("SPEED %d°/s" % int(st.smooth_deg_s))],
+			["set_hand", "HAND: " + ("LEFT" if st.left_handed else "RIGHT")],
+			["set_seated", "SEATED: " + ("ON" if st.seated else "OFF")],
+			["set_calib", "CALIBRATE HEIGHT"],
+			["set_holst", "MOVE HOLSTERS: " + ("ON" if hm and hm.adjust_mode else "OFF")],
+			["set_hreset", "RESET HOLSTERS"],
+			["mp_back", "< BACK"],
+		]
 	var e := [["mp_host", "HOST GAME"], ["mp_leave", "LEAVE"], ["mp_back", "< BACK"]]
 	for c in LETTERS:
 		e.append(["k_" + c, c])
@@ -239,7 +262,44 @@ func _cell_center(c: int, r: int) -> Vector3:
 	var y := ((rows - 1) * 0.5 - r) * CELL.y - 0.02
 	return Vector3(x, y, 0)
 
+func _setting(id: String) -> void:
+	var st := _st()
+	if st == null:
+		return
+	match id:
+		"set_turn":
+			st.turn_mode = "smooth" if st.turn_mode == "snap" else "snap"
+		"set_snap":
+			if st.turn_mode == "snap":
+				st.snap_deg = {15.0: 30.0, 30.0: 45.0, 45.0: 90.0}.get(st.snap_deg, 15.0)
+			else:
+				st.smooth_deg_s = {60.0: 90.0, 90.0: 120.0, 120.0: 180.0}.get(st.smooth_deg_s, 60.0)
+		"set_hand":
+			st.left_handed = not st.left_handed
+		"set_seated":
+			st.seated = not st.seated
+			var pl := get_tree().get_first_node_in_group("player")
+			if pl and pl.has_method("calibrate_height"):
+				pl.calibrate_height()
+		"set_calib":
+			var pl2 := get_tree().get_first_node_in_group("player")
+			if pl2 and pl2.has_method("calibrate_height"):
+				pl2.calibrate_height()
+		"set_holst":
+			var hm := _holsters_of_holder()
+			if hm:
+				hm.set_adjust_mode(not hm.adjust_mode)
+		"set_hreset":
+			var hm2 := _holsters_of_holder()
+			if hm2:
+				hm2.reset_offsets()
+	st.save()
+
 func _update_sel_label() -> void:
+	if page == "settings":
+		var hm := _holsters_of_holder()
+		_sel_label.text = "grab a blue ball to move that holster, then press MOVE HOLSTERS again" if hm and hm.adjust_mode else "click the turning stick to crouch"
+		return
 	if page == "mp":
 		var n := _net()
 		_sel_label.text = "code: %s_   |   %s" % [typed, n.status if n else "offline"]
@@ -276,7 +336,19 @@ func choose(id: String) -> void:
 		_sfx("plastic", 1.1)
 		return
 	if id == "mp_back":
+		var hm0 := _holsters_of_holder()
+		if hm0 and hm0.adjust_mode:
+			hm0.set_adjust_mode(false)
 		_set_page("spawn")
+		return
+	if id == "settings":
+		_set_page("settings")
+		_sfx("plastic", 1.1)
+		return
+	if id.begins_with("set_"):
+		_setting(id)
+		_sfx("plastic", 1.25)
+		_set_page("settings")
 		return
 	if id.begins_with("k_"):
 		if id == "k_del":
