@@ -177,7 +177,7 @@ func net_state(n: Node) -> Dictionary:
 		"shotgun":
 			return {"c": n.chambers.duplicate(), "la": n.latched, "an": snappedf(n.ang, 0.01)}
 		"pistol":
-			return {"c": n.chamber, "sl": snappedf(n.slide, 0.02), "lk": n.slide_locked}
+			return {"c": n.chamber, "sl": snappedf(n.slide, 0.02), "lk": n.slide_locked, "hc": n.hammer_cocked}
 		"dummy":
 			return {"sv": n.severed.keys(), "hp": snappedf(n.health, 1.0), "dd": n.dead}
 	return {}
@@ -245,7 +245,7 @@ func apply_state(n: Node, s: Dictionary) -> void:
 			n.chambers = (s.c as Array).duplicate(); n.latched = bool(s.la); n.ang = float(s.an)
 			n._apply_visuals()
 		"pistol":
-			n.chamber = int(s.c); n.slide = float(s.sl); n.slide_locked = bool(s.lk)
+			n.chamber = int(s.c); n.slide = float(s.sl); n.slide_locked = bool(s.lk); n.hammer_cocked = bool(s.get("hc", true))
 			n._apply_visuals()
 		"dummy":
 			for part in s.get("sv", []):

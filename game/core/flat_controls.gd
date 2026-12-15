@@ -19,7 +19,7 @@ const ADS_EYE := {
 	"remington700": Vector3(0.0, 0.088, 0.42),
 	"remington_irons": Vector3(0.0, 0.032, 0.42),
 	"shotgun": Vector3(0.0, 0.026, 0.21),
-	"pistol": Vector3(0.0, 0.0245, 0.5),
+	"pistol": Vector3(0.0, 0.0158, 0.5),
 }
 
 var player: Node3D

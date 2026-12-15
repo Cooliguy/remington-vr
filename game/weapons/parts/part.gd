@@ -17,7 +17,7 @@ const M4_MODEL := preload("res://game/weapons/m4/m4.glb")
 const PISTOL_MODEL := preload("res://game/weapons/pistol/pistol.glb")
 const MAG_SPECS := {
 	"mag": {"cap": 30, "caliber": "556"},
-	"pmag": {"cap": 17, "caliber": "9mm"},
+	"pmag": {"cap": 7, "caliber": "9mm"},   # 1911 .45 ACP single stack (key kept)
 }
 
 const BLACK := Color(0.07, 0.07, 0.08)
@@ -58,6 +58,7 @@ var _last_ang := 0.0
 var _slide_v := 0.0
 var _lever: Node3D
 var _mag_round: Node3D
+var _witness: Array[MeshInstance3D] = []
 # scope
 var _vp: SubViewport
 var _scope_cam: Camera3D
@@ -95,10 +96,16 @@ func _ready() -> void:
 			_mag_round = _glb_mesh_instance("MagRound", Vector3(0, -0.0105, 0.05) - Vector3(0, -0.014, 0.05))
 			add_child(_mag_round)
 		"pmag":
-			rounds = mini(rounds, 17)
-			_build_glb("PMag", 0.07 + 0.012 * rounds)
+			rounds = mini(rounds, 7)
+			_build_glb("PMag", 0.07 + 0.021 * rounds)
 			_mag_round = _glb_mesh_instance("PMagRound", Vector3.ZERO)
 			add_child(_mag_round)
+			# brass showing in the witness holes (3..7 rounds)
+			for k in 5:
+				var w := _glb_mesh_instance("PMagWit%d" % k, Vector3.ZERO)
+				if w.mesh:
+					add_child(w)
+					_witness.append(w)
 		_:
 			if BARRELS.has(kind):
 				var bd: Dictionary = BARRELS[kind]
@@ -652,6 +659,8 @@ func take_round() -> bool:
 func _update_mag_visual() -> void:
 	if _mag_round:
 		_mag_round.visible = rounds > 0
+	for k in _witness.size():
+		_witness[k].visible = rounds >= k + 3
 
 # ------------------------------------------------------------------ per frame
 

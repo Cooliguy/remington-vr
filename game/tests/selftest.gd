@@ -1287,7 +1287,7 @@ func _pistol_tests() -> void:
 	check("PST: pistol on the bench", ps != null)
 	if ps == null:
 		return
-	check("PST: it comes with a full mag, nothing chambered", ps.mag() != null and ps.mag().rounds == 17 and ps.chamber == ps.EMPTY)
+	check("PST: it comes with a full mag, nothing chambered", ps.mag() != null and ps.mag().rounds == 7 and ps.chamber == ps.EMPTY)
 	await shot("23_pistol_bench", ps.global_position + Vector3(0.25, 0.25, 0.35), ps.global_position)
 	var rc: Node3D = player.right_ctrl
 	var lc: Node3D = player.left_ctrl
@@ -1307,15 +1307,15 @@ func _pistol_tests() -> void:
 	check("PST: grip it", rh.held == ps and rh.held_kind == "grip", "%s %s %s" % [rh.held_kind, rh.held, rh.held.get("kind") if rh.held else ""])
 	# rack: grab the rear serrations, pull back 5 cm, let go
 	await _rack_pistol(ps, lc, lh)
-	check("PST: racking chambers a round", ps.chamber == ps.LIVE and ps.mag().rounds == 16 and ps.slide < 0.01, "ch=%d rounds=%d slide=%.2f" % [ps.chamber, ps.mag().rounds, ps.slide])
+	check("PST: racking chambers a round", ps.chamber == ps.LIVE and ps.mag().rounds == 6 and ps.slide < 0.01 and ps.hammer_cocked, "ch=%d rounds=%d slide=%.2f" % [ps.chamber, ps.mag().rounds, ps.slide])
 	# fire: the slide cycles itself, spent case out, next round in
 	rc.floats["trigger"] = 1.0
 	await frames(3)
 	rc.floats["trigger"] = 0.0
 	await frames(15)
-	check("PST: shot cycles the slide (next round chambered)", ps.chamber == ps.LIVE and ps.mag().rounds == 15 and ps.slide < 0.01, "ch=%d rounds=%d" % [ps.chamber, ps.mag().rounds])
+	check("PST: shot cycles the slide (next round chambered)", ps.chamber == ps.LIVE and ps.mag().rounds == 5 and ps.slide < 0.01 and ps.hammer_cocked, "ch=%d rounds=%d" % [ps.chamber, ps.mag().rounds])
 	var ctr: Label3D = ps.get("_ammo_label")
-	check("PST: ammo counter shows 1+15", ctr != null and ctr.visible and ctr.text == "1+15", ctr.text if ctr else "none")
+	check("PST: ammo counter shows 1+5", ctr != null and ctr.visible and ctr.text == "1+5", ctr.text if ctr else "none")
 	# run it dry -> slide locks back
 	ps.mag().rounds = 1
 	for k in 2:
@@ -1349,6 +1349,8 @@ func _pistol_tests() -> void:
 	await frames(6)
 	lc.floats["grip"] = 0.0
 	await frames(6)
+	var wits: Array = nm.get("_witness")
+	check("PST: full mag shows brass in all 5 witness holes", wits.size() == 5 and wits.all(func(w): return w.visible), str(wits.size()))
 	check("PST: fresh mag clicks in by hand", ps.mag() == nm and nm.locked, "mag=%s" % ps.mag())
 	# slingshot: grab the locked slide and let go -> it flies home on a round
 	lc.global_transform = Transform3D(hold.basis, ps.control_grab_global("slide"))
@@ -1358,7 +1360,17 @@ func _pistol_tests() -> void:
 	await frames(5)
 	lc.floats["grip"] = 0.0
 	await frames(20)
-	check("PST: slingshot the slide -> chambered again", not ps.slide_locked and ps.chamber == ps.LIVE and ps.mag().rounds == 16, "locked=%s ch=%d" % [ps.slide_locked, ps.chamber])
+	check("PST: slingshot the slide -> chambered again", not ps.slide_locked and ps.chamber == ps.LIVE and ps.mag().rounds == 6, "locked=%s ch=%d" % [ps.slide_locked, ps.chamber])
+	# dry fire on an empty chamber drops the hammer; trigger again does nothing until racked
+	ps.chamber = ps.EMPTY
+	rc.floats["trigger"] = 1.0
+	await frames(3)
+	rc.floats["trigger"] = 0.0
+	await frames(3)
+	check("PST: dry fire drops the hammer", not ps.hammer_cocked)
+	ps.mag().rounds = 2
+	ps.mag()._update_mag_visual()
+	check("PST: 2 rounds -> no brass in the witness holes", ps.mag().get("_witness").all(func(w): return not w.visible))
 	await shot("24_pistol_held", rc.global_position + Vector3(0.3, 0.12, 0.3), ps.global_position)
 	rc.floats["grip"] = 0.0
 	await frames(10)

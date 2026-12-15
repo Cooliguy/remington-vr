@@ -11,8 +11,8 @@ const PROFILES := {
 		"butt": Vector3(0.0, -0.035, 0.46), "counter": Vector3(0.024, 0.032, 0.15)},
 	"shotgun": {"rise": 0.22, "back": 0.06, "amp": 1.0, "dur": 0.12, "freq": 45.0,
 		"butt": Vector3(0.0, -0.105, 0.45), "counter": Vector3(0.026, 0.018, 0.105)},
-	"pistol": {"rise": 0.12, "back": 0.022, "amp": 0.75, "dur": 0.05, "freq": 110.0,
-		"butt": Vector3.ZERO, "counter": Vector3(0.0135, -0.013, 0.004)},
+	"pistol": {"rise": 0.16, "back": 0.026, "amp": 0.85, "dur": 0.05, "freq": 110.0,
+		"butt": Vector3.ZERO, "counter": Vector3(0.0135, -0.016, -0.04)},
 }
 
 static func profile(gun: Node) -> Dictionary:

@@ -118,14 +118,15 @@ if what == "spawngun":
 
 if what == "pistol":
     C, parts = build_pistol()
-    LK = {"PST_Poly": "pistol_poly", "PST_Stipple": "stipple", "PST_Slide": "nitride", "PST_Metal": "parkerized",
-          "PST_Recess": "recess", "PST_Brass": "brass", "PST_Copper": "copper", "PST_Sight": "sight_white"}
-    SIZES = {"Frame": 1024, "Slide": 512, "PMag": 256, "PMagRound": 64, "Round9": 64, "Round9Spent": 64}
+    LK = {"PST_Steel": "black_oxide", "PST_Bright": "parkerized", "PST_Recess": "recess", "PST_Wood": "walnut_1911",
+          "PST_Check": "walnut_1911_check", "PST_Brass": "brass", "PST_Copper": "copper"}
+    SIZES = {"Frame": 1024, "Slide": 512, "Hammer": 128, "PMag": 256, "PMagRound": 64, "Round9": 64, "Round9Spent": 64}
     for n, ob in parts.items():
-        bake_object(ob, LK, SIZES[n], "/tmp/renders/tex", "PST_" + n)
+        bake_object(ob, LK, SIZES.get(n, 32), "/tmp/renders/tex", "PST_" + n)
     os.makedirs(os.path.join(ROOT, "game/weapons/pistol"), exist_ok=True)
     export_glb(os.path.join(ROOT, "game/weapons/pistol/pistol.glb"), list(parts.values()))
     parts["Round9"].location = G(0.04, -0.06, 0.06); parts["Round9Spent"].location = G(0.06, -0.06, 0.06)
-    render("pst_side", (0.5, -0.03, -0.04), (0, -0.03, -0.04), ortho=0.3)
-    render("pst_34", (0.22, -0.2, 0.1), (0, -0.04, -0.03), lens=50)
-    render("pst_back", (-0.12, 0.25, 0.06), (0, -0.02, 0.0), lens=55)
+    render("pst_side", (-0.5, 0.025, -0.05), (0, 0.025, -0.05), ortho=0.3)
+    render("pst_right", (0.5, 0.025, -0.05), (0, 0.025, -0.05), ortho=0.3)
+    render("pst_34", (-0.3, 0.28, 0.12), (0, 0.02, -0.04), lens=50)
+    render("pst_back", (0.16, 0.08, 0.08), (0, -0.003, 0.0), lens=55)

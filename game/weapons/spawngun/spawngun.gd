@@ -16,7 +16,7 @@ const CELL := Vector2(0.15, 0.052)
 const ENTRIES := [
 	["dummy", "DUMMY"], ["len", "LEN"], ["thepa", "THEPA"],
 	["remington", "REMINGTON"], ["m4", "M4"], ["shotgun", "SHOTGUN"],
-	["pistol", "PISTOL"], ["pmag", "PISTOL MAG"], ["round9", "9MM x10"],
+	["pistol", "1911"], ["pmag", "PISTOL MAG"], ["round9", ".45 ACP x10"],
 	["knife", "KNIFE"], ["round", ".30-06 x5"], ["round556", "5.56 x10"],
 	["mag", "M4 MAG"], ["shell12", "12 GA x6"], ["m4_parts", "M4 PARTS"],
 	["scope", "SCOPE"], ["suppressor", "SUPPRESSOR"], ["bipod", "BIPOD"],

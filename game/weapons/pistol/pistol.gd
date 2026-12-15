@@ -1,5 +1,5 @@
 extends RigidBody3D
-## 9mm striker pistol (Glock-style), 17-round magazine.
+## M1911-style .45 ACP pistol, 7-round single-stack magazine, external hammer.
 ##   Grip it, rack the slide with the other hand (grab the rear serrations, pull back, let go):
 ##   pulling it all the way back ejects what's in the chamber, letting it fly forward feeds the
 ##   next round. Trigger fires; the slide cycles itself and locks back on an empty mag.
@@ -11,13 +11,15 @@ const RoundScript := preload("res://game/weapons/round.gd")
 const PartScript := preload("res://game/weapons/parts/part.gd")
 const FLASH_TEX := preload("res://game/textures/muzzle_flash.png")
 
-const GRIP_POS := Vector3(0.0, -0.058, 0.057)
-const MUZZLE := Vector3(0.0, 0.0, -0.102)
-const SLIDE_TRAVEL := 0.042
-const SLIDE_GRAB := Vector3(0.0, 0.007, 0.062)     # rear serrations (closed slide)
-const PORT := Vector3(0.012, 0.016, 0.006)
-const MAG_TOP := Vector3(0.0, -0.013, 0.036)
-const RAKE := deg_to_rad(21.0)
+const GRIP_POS := Vector3(0.0, -0.06, 0.0376)
+const MUZZLE := Vector3(0.0, 0.0, -0.131)
+const SLIDE_TRAVEL := 0.034
+const SLIDE_GRAB := Vector3(0.0, 0.0, 0.034)       # rear serrations (closed slide)
+const PORT := Vector3(0.012, 0.005, -0.004)
+const MAG_TOP := Vector3(0.0, -0.017, 0.024)
+const RAKE := deg_to_rad(18.0)
+const HAMMER_DOWN := deg_to_rad(-40.0)
+const CHAMBER_Z := -0.0047     # chambered round centre: its case head shows at the back of the port
 const EJECT_AT := 0.86
 const FEED_BELOW := 0.08
 const VELOCITY := 360.0
@@ -41,13 +43,16 @@ var _trigger_armed := true
 var _flash: MeshInstance3D
 var _flash_t := 0.0
 var _ammo_label: Label3D
+var _hammer: Node3D
+var _hammer_rest := Transform3D()
+var hammer_cocked := false
 
 func _ready() -> void:
 	add_to_group("guns")
 	add_to_group("mount_hosts")
 	set_meta("gun", "pistol")
 	set_meta("light_weapon", true)
-	mass = 0.75
+	mass = 1.1
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3(0, -0.02, 0.02)
 	collision_layer = 2
@@ -58,24 +63,27 @@ func _ready() -> void:
 	physics_material_override = pm
 	var inst := MODEL.instantiate()
 	add_child(inst)
-	for n in ["PMag", "PMagRound", "Round9", "Round9Spent"]:
+	for n in ["PMag", "PMagRound", "Round9", "Round9Spent", "PMagWit0", "PMagWit1", "PMagWit2", "PMagWit3", "PMagWit4"]:
 		var x := inst.find_child(n, true, false)
 		if x:
 			x.visible = false
 	_slide_node = inst.find_child("Slide", true, false)
 	_slide_rest = _slide_node.transform
+	_hammer = inst.find_child("Hammer", true, false)
+	if _hammer:
+		_hammer_rest = _hammer.transform
 	_ch_round = MeshInstance3D.new()
 	_ch_round.mesh = PartScript.m4_mesh("Round9")
-	_ch_round.position = Vector3(0, 0, 0.0005)
+	_ch_round.position = Vector3(0, 0, CHAMBER_Z)
 	_ch_round.visible = false
 	add_child(_ch_round)
 	mounts = {
 		"mag": {"type": "well", "xf": Transform3D(Basis(), MAG_TOP), "axis": Vector3(0, -cos(RAKE), sin(RAKE)), "travel": 0.06,
 			"accepts": ["pmag"], "item": null},
 	}
-	_box(Vector3(0.026, 0.03, 0.184), Vector3(0, 0.005, -0.009))
-	_box(Vector3(0.024, 0.016, 0.16), Vector3(0, -0.016, -0.015))
-	var grip := _box(Vector3(0.029, 0.1, 0.036), Vector3(0, -0.07, 0.06))
+	_box(Vector3(0.024, 0.026, 0.19), Vector3(0, 0.0, -0.034))
+	_box(Vector3(0.022, 0.016, 0.155), Vector3(0, -0.019, -0.017))
+	var grip := _box(Vector3(0.03, 0.095, 0.048), Vector3(0, -0.073, 0.047))
 	grip.rotation.x = -RAKE
 	_add_grab("grip", 0.05, GRIP_POS, 0.0)
 	var a := _add_grab("control", 0.035, SLIDE_GRAB, 0.0)
@@ -211,6 +219,8 @@ func button_b() -> void:
 func _set_slide(s: float) -> void:
 	var prev := slide
 	slide = s
+	if slide > 0.3:
+		hammer_cocked = true   # the slide rides over the hammer and cocks it
 	if slide >= EJECT_AT and prev < EJECT_AT:
 		_racked = true
 		_sfx("m4_rack", -5.0, 1.45)
@@ -247,8 +257,12 @@ func set_trigger(v: float) -> void:
 		pull_trigger()
 
 func pull_trigger() -> void:
-	if chamber != LIVE or slide > 0.03 or _auto_t >= 0.0:
+	if slide > 0.03 or _auto_t >= 0.0 or not hammer_cocked:
+		return   # out of battery / hammer already down: the trigger does nothing
+	hammer_cocked = false
+	if chamber != LIVE:
 		_sfx("m4_dry", -8.0, 1.5)
+		_apply_visuals()
 		return
 	chamber = SPENT
 	var mz := muzzle_global()
@@ -260,7 +274,7 @@ func pull_trigger() -> void:
 	var bal := get_tree().get_first_node_in_group("ballistics")
 	if bal:
 		bal.fire(mz.origin, fwd, VELOCITY, 0.45, excl)
-	_sfx("m4_shot", 0.0, 1.18)
+	_sfx("m4_shot", 1.0, 0.92)
 	apply_impulse(global_transform.basis.z * 1.6, global_transform.basis * Vector3(0, 0.02, 0))
 	show_flash()
 	_auto_t = 0.0     # the slide cycles itself
@@ -305,6 +319,11 @@ func _process(delta: float) -> void:
 
 func _apply_visuals() -> void:
 	_slide_node.transform = Transform3D(Basis(), Vector3(0, 0, slide * SLIDE_TRAVEL)) * _slide_rest
+	if _hammer:
+		# cocked = modelled pose; down = rotated forward onto the firing pin. The slide also pushes it back.
+		var push := clampf(slide * 3.0, 0.0, 1.0)
+		var ang := 0.0 if hammer_cocked else HAMMER_DOWN * (1.0 - push)
+		_hammer.transform = _hammer_rest * Transform3D(Basis(Vector3.RIGHT, ang), Vector3.ZERO)
 	# the chambered round sits in the barrel; once the slide is back it's visible in the port
 	_ch_round.visible = chamber == LIVE and slide < EJECT_AT
 
@@ -331,5 +350,6 @@ func flat_reload() -> void:
 		chamber = LIVE if m2 and m2.take_round() else EMPTY
 	slide_locked = false
 	slide = 0.0
+	hammer_cocked = true
 	_sfx("m4_ch_return", -3.0, 1.4)
 	_apply_visuals()
