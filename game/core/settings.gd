@@ -12,6 +12,7 @@ var smooth_deg_s := 120.0
 var seated := false
 var height_offset := 0.0        # metres added to the play-space height (seated calibration)
 var left_handed := false        # move on the right stick, turn on the left; holsters mirrored
+var jams := true                # guns can malfunction (stovepipes, stuck cases)
 var holster_offsets := {}       # slot name -> Vector3 (body frame: x right, y up, z forward)
 
 func _ready() -> void:
@@ -29,6 +30,7 @@ func load_settings() -> void:
 	height_offset = c.get_value("comfort", "height_offset", height_offset)
 	left_handed = c.get_value("comfort", "left_handed", left_handed)
 	holster_offsets = c.get_value("holsters", "offsets", {})
+	jams = c.get_value("guns", "jams", jams)
 
 func save() -> void:
 	var c := ConfigFile.new()
@@ -39,5 +41,6 @@ func save() -> void:
 	c.set_value("comfort", "height_offset", height_offset)
 	c.set_value("comfort", "left_handed", left_handed)
 	c.set_value("holsters", "offsets", holster_offsets)
+	c.set_value("guns", "jams", jams)
 	c.save(PATH)
 	changed.emit()

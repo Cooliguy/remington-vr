@@ -10,6 +10,7 @@ extends RigidBody3D
 const MODEL := preload("res://game/weapons/shotgun/shotgun.glb")
 const RoundScript := preload("res://game/weapons/round.gd")
 const FLASH_TEX := preload("res://game/textures/muzzle_flash.png")
+const Jam := preload("res://game/weapons/jam.gd")
 
 const HINGE := Vector3(0.0, -0.022, -0.058)
 const BORE_X := 0.0108
@@ -27,6 +28,7 @@ const SPREAD := 0.045
 enum { EMPTY, LIVE, SPENT }
 
 var chambers := [EMPTY, EMPTY]    # 0 = right barrel (+X), 1 = left
+var stuck := [false, false]       # jam: this hull stays in on the next opening
 var latched := true
 var ang := 0.0                    # hinge opening (0 = closed)
 var av := 0.0                     # hinge angular velocity (+ = opening)
@@ -336,7 +338,10 @@ func _check_eject() -> void:
 		return
 	_ejected = true
 	for i in 2:
-		if chambers[i] == SPENT:
+		if chambers[i] == SPENT and stuck[i]:
+			stuck[i] = false      # swollen hull: stays put this time, the next opening pops it
+			Jam.feel(self, grip_hand)
+		elif chambers[i] == SPENT:
 			chambers[i] = EMPTY
 			_eject_shell(i, true)
 		elif chambers[i] == LIVE and av > 3.5:
@@ -417,6 +422,7 @@ func pull_trigger() -> void:
 		_sfx("sg_dry", global_transform * GRIP_POS, -4.0)
 		return
 	chambers[i] = SPENT
+	stuck[i] = Jam.roll(self)
 	_fire(i)
 
 func _fire(i: int) -> void:

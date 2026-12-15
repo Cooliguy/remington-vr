@@ -10,6 +10,7 @@ const MODEL := preload("res://game/weapons/remington700/remington700.glb")
 const RoundScript := preload("res://game/weapons/round.gd")
 const Hulls := preload("res://game/core/hull_slicer.gd")
 const FLASH_TEX := preload("res://game/textures/muzzle_flash.png")
+const Jam := preload("res://game/weapons/jam.gd")
 
 const LIFT_ANGLE := deg_to_rad(62.0)
 const SLIDE_TRAVEL := 0.088
@@ -24,6 +25,9 @@ enum { EMPTY, LIVE, SPENT }
 
 var mag := 0
 var chamber := EMPTY
+var stuck_case := false
+var _case_left := false   # the slipped case is sitting in the chamber
+var _mag_vis: Array[Node3D] = []   # the rest of the magazine stack, seen through the open action   # failure to extract: the next bolt opening leaves the case in the chamber
 var lift := 0.0
 var slide := 0.0
 var grip_hand: Node = null
@@ -274,9 +278,18 @@ func set_bolt(lift_t: float, slide_t: float) -> void:
 	if slide > 0.85 and prev_slide <= 0.85:
 		if sfx:
 			sfx.play("bolt_back", global_position, -4.0)
+		if chamber == SPENT and stuck_case:
+			# the extractor slipped off the rim: the case stays in the chamber, nothing can feed
+			stuck_case = false
+			_case_left = true
+			_open_stroke = false
+			Jam.feel(self, bolt_hand)
+			_apply_visuals()
+			return
 		if chamber != EMPTY:
 			_eject(chamber == SPENT)
 			chamber = EMPTY
+			_case_left = false
 		_open_stroke = true
 	if _open_stroke and prev_slide >= 0.3 and slide < 0.3:
 		_open_stroke = false
@@ -327,12 +340,26 @@ func _apply_visuals() -> void:
 	if chamber != EMPTY:
 		# press check: the extractor drags the chambered round/case back with the bolt
 		_round_vis.visible = true
-		_round_vis.transform = Transform3D(Basis(), Vector3(0, 0, slide * SLIDE_TRAVEL)) * _round_rest
+		var drag := 0.0 if _case_left else slide * SLIDE_TRAVEL
+		_round_vis.transform = Transform3D(Basis(), Vector3(0, 0, drag)) * _round_rest
 	elif mag > 0 and slide > 0.35:
 		_round_vis.visible = true
 		_round_vis.transform = Transform3D(Basis(), Vector3(0.0, -0.011, 0.012)) * _round_rest
 	else:
 		_round_vis.visible = false
+	# the rest of the staggered stack under the top round, visible while the action is open
+	if _mag_vis.is_empty() and _round_vis:
+		for k in MAG_CAP - 1:
+			var d := _round_vis.duplicate()
+			_round_vis.get_parent().add_child(d)
+			_mag_vis.append(d)
+	var top_shown := 1 if chamber == EMPTY else 0      # is the top round already drawn by _round_vis?
+	for k in _mag_vis.size():
+		var idx := k + top_shown                          # stack position (0 = top)
+		var v: Node3D = _mag_vis[k]
+		v.visible = slide > 0.35 and idx < mag
+		var side := 0.0045 if idx % 2 == 1 else -0.0045 if idx > 0 else 0.0
+		v.transform = Transform3D(Basis(), Vector3(side, -0.011 - 0.0085 * idx, 0.012)) * _round_rest
 
 # ------------------------------------------------------------------ trigger + firing
 
@@ -354,6 +381,7 @@ func pull_trigger() -> void:
 			sfx.play("dry", global_position, -4.0)
 		return
 	chamber = SPENT
+	stuck_case = Jam.roll(self)
 	_fire()
 
 func _fire() -> void:
@@ -491,4 +519,4 @@ func update_bipod() -> void:
 
 ## On-gun readout: chambered + magazine.
 func ammo_text() -> String:
-	return "%d+%d" % [1 if chamber == LIVE else 0, mag]
+	return "%d+%d" % [1 if chamber == LIVE else 0, mag] + (" CASE" if chamber == SPENT and slide > 0.5 else "")

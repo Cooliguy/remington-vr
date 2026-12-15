@@ -173,6 +173,7 @@ func entries() -> Array:
 			["set_hand", "HAND: " + ("LEFT" if st.left_handed else "RIGHT")],
 			["set_seated", "SEATED: " + ("ON" if st.seated else "OFF")],
 			["set_calib", "CALIBRATE HEIGHT"],
+			["set_jams", "JAMS: " + ("ON" if st.jams else "OFF")],
 			["set_holst", "MOVE HOLSTERS: " + ("ON" if hm and hm.adjust_mode else "OFF")],
 			["set_hreset", "RESET HOLSTERS"],
 			["mp_back", "< BACK"],
@@ -277,6 +278,8 @@ func _setting(id: String) -> void:
 				st.smooth_deg_s = {60.0: 90.0, 90.0: 120.0, 120.0: 180.0}.get(st.smooth_deg_s, 60.0)
 		"set_hand":
 			st.left_handed = not st.left_handed
+		"set_jams":
+			st.jams = not st.jams
 		"set_seated":
 			st.seated = not st.seated
 			var pl := get_tree().get_first_node_in_group("player")

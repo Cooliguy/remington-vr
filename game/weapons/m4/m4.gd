@@ -17,6 +17,8 @@ const RoundScript := preload("res://game/weapons/round.gd")
 const FLASH_TEX := preload("res://game/textures/muzzle_flash.png")
 const UpperScript := preload("res://game/weapons/m4/m4_upper.gd")
 const Hulls := preload("res://game/core/hull_slicer.gd")
+const Jam := preload("res://game/weapons/jam.gd")
+const JAM_BOLT := 0.14            # stovepipe: the carrier rests here, on the caught case
 const PartScript := preload("res://game/weapons/parts/part.gd")
 
 const PIVOT := Vector3(0.0, -0.02, 0.008)
@@ -52,6 +54,8 @@ var _trigger_val := 0.0
 var _trigger_armed := true
 var _auto_t := 0.0
 var _charged := false
+var jammed := false
+var _stovepipe: MeshInstance3D
 var _cycle_t := 1.0
 var _upper_shapes: Array[CollisionShape3D] = []
 var _barrel_shapes: Array[CollisionShape3D] = []
@@ -305,9 +309,14 @@ func on_mount_moved(n: String, part) -> void:
 		if c:
 			c.progress = minf(part.progress * 0.21 / 0.2, CHARGE_STROKE)
 			c._place()
+		if jammed and c and part.progress < JAM_BOLT:
+			c.progress = JAM_BOLT
+			c._place()
 		if part.progress >= CHARGE_STROKE - 0.03 and not _charged:
 			_charged = true
 			_sfx("m4_rack", -3.0)
+			if jammed:
+				_clear_jam()
 			if chamber == LIVE:
 				_eject(false)
 				chamber = EMPTY
@@ -333,11 +342,19 @@ func flat_reload() -> void:
 		if nm:
 			nm.seat_on(self, "mag")
 		_sfx("m4_mag_in", -3.0)
+	if jammed:
+		_clear_jam()
 	if chamber == EMPTY:
 		_feed()
 		_sfx("m4_rack", -3.0)
 	bolt_open = false
 	_apply_visuals()
+
+func _clear_jam() -> void:
+	jammed = false
+	if _stovepipe:
+		_stovepipe.visible = false
+	_eject(true)
 
 func _feed() -> void:
 	if chamber != EMPTY:
@@ -523,8 +540,19 @@ func _fire() -> void:
 	var bb := global_transform.basis
 	apply_impulse(bb.z * 2.2, bb * Vector3(0, 0.05, 0.0))
 	show_flash(suppressed)
-	_eject(true)
 	_cycle_t = 0.0
+	if Jam.roll(self):
+		# stovepipe: the case is caught in the port, nothing feeds, the bolt stays short of battery
+		jammed = true
+		_auto_t = 999.0
+		if _stovepipe == null:
+			_stovepipe = Jam.stovepipe(upper, RoundScript.get_556_mesh(), PORT - PIVOT + Vector3(-0.004, 0.012, -0.004))
+			_stovepipe.scale = Vector3(1, 1, 0.78)
+		_stovepipe.visible = true
+		Jam.feel(self, grip_hand)
+		_apply_visuals()
+		return
+	_eject(true)
 	# gas cycles the bolt: feed the next round or lock back on an empty mag
 	if mag_latched():
 		if not mag().take_round():
@@ -563,6 +591,8 @@ func _physics_process(delta: float) -> void:
 			c.progress = (0.0 if not bolt_open else CHARGE_STROKE) + sin(_cycle_t * PI) * 0.35 * (0.0 if bolt_open else 1.0)
 			if bolt_open:
 				c.progress = CHARGE_STROKE
+			elif jammed:
+				c.progress = maxf(c.progress, JAM_BOLT)
 			c._place()
 
 var _ammo_label: Label3D
@@ -613,6 +643,9 @@ func _apply_visuals() -> void:
 	if c and bolt_open and hinge <= 0.001:
 		c.progress = CHARGE_STROKE
 		c._place()
+	elif c and jammed and hinge <= 0.001 and c.progress < JAM_BOLT:
+		c.progress = JAM_BOLT
+		c._place()
 
 # ------------------------------------------------------------------ spawning helpers
 
@@ -633,4 +666,4 @@ func assemble_default(spawn: Callable) -> void:
 ## On-gun readout: chambered + magazine.
 func ammo_text() -> String:
 	var m = mag()
-	return "%d+%s" % [1 if chamber == LIVE else 0, str(m.rounds) if m else "-"]
+	return "%d+%s" % [1 if chamber == LIVE else 0, str(m.rounds) if m else "-"] + (" JAM" if jammed else "")

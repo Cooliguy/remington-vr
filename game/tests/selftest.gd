@@ -43,6 +43,9 @@ func shot(name: String, from: Vector3, at: Vector3) -> void:
 
 func _run() -> void:
 	await frames(5)
+	var _st := get_tree().get_first_node_in_group("settings")
+	if _st:
+		_st.jams = false   # random malfunctions off; the jam tests force them
 	gun = get_tree().get_first_node_in_group("guns")
 	check("gun spawned", gun != null)
 	var dummies := get_tree().get_nodes_in_group("dummies")
@@ -401,6 +404,7 @@ func _run() -> void:
 	await _comfort_tests()
 	await _feel_tests()
 	await _pistol_tests()
+	await _jam_tests()
 
 	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
@@ -1389,3 +1393,103 @@ func _rack_pistol(ps: Node, lc: Node3D, lh: RigidBody3D) -> void:
 	await frames(3)
 	lc.floats["grip"] = 0.0
 	await frames(15)
+
+# ======================================================================= jams + visible ammo
+func _gun_named(n: String) -> Node:
+	for g in get_tree().get_nodes_in_group("guns"):
+		if g.get_meta("gun", "") == n and not g.has_meta("net_puppet"):
+			return g
+	return null
+
+func _jam_tests() -> void:
+	player.right_hand.release(); player.left_hand.release()
+	await frames(5)
+	# ---- 1911 stovepipe + tap-rack
+	var ps = _gun_named("pistol")
+	if ps:
+		ps.flat_reload()
+		await frames(2)
+		ps.set_meta("force_jam", true)
+		var before: int = ps.mag().rounds
+		ps.pull_trigger()
+		await frames(20)
+		var sp: Node = ps.get("_stovepipe")
+		check("JAM 1911: stovepipe after the shot", ps.jammed and ps.chamber == ps.EMPTY and sp != null and sp.visible and absf(ps.slide - ps.JAM_SLIDE) < 0.05,
+			"jam=%s ch=%d slide=%.2f" % [ps.jammed, ps.chamber, ps.slide])
+		check("JAM 1911: nothing fed", ps.mag().rounds == before)
+		check("JAM 1911: counter says JAM", ps.ammo_text().ends_with("JAM"), ps.ammo_text())
+		ps.pull_trigger()
+		await frames(3)
+		check("JAM 1911: trigger is dead while jammed", ps.jammed and ps.chamber == ps.EMPTY)
+		ps._set_slide(1.0)     # tap-rack
+		await frames(25)
+		check("JAM 1911: rack clears it and chambers the next round", not ps.jammed and not sp.visible and ps.chamber == ps.LIVE and ps.slide < 0.01,
+			"jam=%s ch=%d slide=%.2f" % [ps.jammed, ps.chamber, ps.slide])
+	# ---- M4 stovepipe + charging handle
+	var m4 = _gun_named("m4")
+	if m4:
+		m4.flat_reload()
+		m4.selector = 1
+		await frames(5)
+		if not m4.can_fire():
+			check("JAM M4: (rifle not assembled at this point - skipped)", true)
+		else:
+			m4.set_meta("force_jam", true)
+			m4.pull_trigger()
+			await frames(10)
+			var c = m4.bcg()
+			check("JAM M4: stovepipe, bolt held short", m4.jammed and m4.chamber == m4.EMPTY and c.progress >= m4.JAM_BOLT - 0.01, "jam=%s ch=%d bcg=%.2f" % [m4.jammed, m4.chamber, c.progress])
+			m4.pull_trigger()
+			check("JAM M4: won't fire", m4.chamber == m4.EMPTY)
+			var ch = m4.charging_handle()
+			ch.progress = m4.CHARGE_STROKE
+			m4.on_mount_moved("charging_handle", ch)
+			ch.progress = 0.0
+			m4.on_mount_moved("charging_handle", ch)
+			await frames(3)
+			check("JAM M4: charging handle clears it + feeds", not m4.jammed and m4.chamber == m4.LIVE, "jam=%s ch=%d" % [m4.jammed, m4.chamber])
+	# ---- Remington failure to extract + visible magazine stack
+	var rm = _gun_named("remington700")
+	if rm:
+		rm.set_bolt(1.0, 0.0); rm.set_bolt(1.0, 1.0); rm.set_bolt(1.0, 0.0); rm.set_bolt(0.0, 0.0)
+		rm.chamber = rm.LIVE
+		rm.mag = 3
+		rm.set_meta("force_jam", true)
+		rm.pull_trigger()
+		check("JAM 700: shot marks a stuck case", rm.chamber == rm.SPENT and rm.stuck_case)
+		rm.set_bolt(1.0, 0.0); rm.set_bolt(1.0, 1.0)
+		check("JAM 700: case stays in the chamber on the first pull", rm.chamber == rm.SPENT and rm.get("_case_left"))
+		rm.set_bolt(1.0, 0.0)
+		check("JAM 700: nothing feeds onto it", rm.chamber == rm.SPENT and rm.mag == 3)
+		rm.set_bolt(1.0, 1.0)
+		check("JAM 700: second pull extracts it", rm.chamber == rm.EMPTY)
+		var shown := 0
+		for v in rm.get("_mag_vis"):
+			shown += 1 if v.visible else 0
+		check("700: open action shows the magazine stack (top + 2 more)", rm.get("_round_vis").visible and shown == 2, str(shown))
+		rm.set_bolt(1.0, 0.0); rm.set_bolt(0.0, 0.0)
+		check("700: closing feeds again", rm.chamber == rm.LIVE and rm.mag == 2)
+	# ---- shotgun stuck hull
+	var sg = _gun_named("shotgun")
+	if sg:
+		sg.chambers = [sg.SPENT, sg.EMPTY]
+		sg.stuck = [true, false]
+		sg._ejected = false
+		var a0: float = sg.ang
+		sg.ang = sg.EJECT_ANG + 0.1
+		sg._check_eject()
+		check("JAM SG: stuck hull stays on the first opening", sg.chambers[0] == sg.SPENT)
+		sg.ang = 0.0
+		sg._check_eject()
+		sg.ang = sg.EJECT_ANG + 0.1
+		sg._check_eject()
+		check("JAM SG: reopening pops it", sg.chambers[0] == sg.EMPTY)
+		sg.ang = a0
+	var st := get_tree().get_first_node_in_group("settings")
+	st.jams = false
+	var probe = _gun_named("pistol")
+	var hits := 0
+	if probe:
+		for k in 200:
+			hits += 1 if preload("res://game/weapons/jam.gd").roll(probe) else 0
+	check("JAM: setting off -> no random jams", hits == 0)

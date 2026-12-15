@@ -22,7 +22,9 @@ const HAMMER_DOWN := deg_to_rad(-40.0)
 const CHAMBER_Z := -0.0047     # chambered round centre: its case head shows at the back of the port
 const EJECT_AT := 0.86
 const FEED_BELOW := 0.08
-const VELOCITY := 360.0
+const VELOCITY := 260.0
+const JAM_SLIDE := 0.3          # stovepipe: the slide rests here, on the caught case
+const Jam := preload("res://game/weapons/jam.gd")
 enum { EMPTY, LIVE, SPENT }
 
 var chamber := EMPTY
@@ -46,6 +48,9 @@ var _ammo_label: Label3D
 var _hammer: Node3D
 var _hammer_rest := Transform3D()
 var hammer_cocked := false
+var jammed := false
+var _jam_pending := false
+var _stovepipe: MeshInstance3D
 
 func _ready() -> void:
 	add_to_group("guns")
@@ -221,8 +226,25 @@ func _set_slide(s: float) -> void:
 	slide = s
 	if slide > 0.3:
 		hammer_cocked = true   # the slide rides over the hammer and cocks it
+	if slide >= EJECT_AT and prev < EJECT_AT and _jam_pending:
+		# stovepipe: the case doesn't clear the port; the slide comes back onto it, nothing feeds
+		_jam_pending = false
+		jammed = true
+		chamber = EMPTY
+		_racked = false
+		_auto_t = -1.0
+		if _stovepipe == null:
+			_stovepipe = Jam.stovepipe(_slide_node, PartScript.m4_mesh("Round9Spent"), Vector3(0.006, 0.014, -0.002))
+		_stovepipe.visible = true
+		Jam.feel(self, grip_hand)
+		return
 	if slide >= EJECT_AT and prev < EJECT_AT:
 		_racked = true
+		if jammed:
+			jammed = false     # tap-rack: the caught case flies out
+			if _stovepipe:
+				_stovepipe.visible = false
+			_eject(true)
 		_sfx("m4_rack", -5.0, 1.45)
 		if chamber != EMPTY:
 			_eject(chamber == SPENT)
@@ -275,6 +297,7 @@ func pull_trigger() -> void:
 	if bal:
 		bal.fire(mz.origin, fwd, VELOCITY, 0.45, excl)
 	_sfx("m4_shot", 1.0, 0.92)
+	_jam_pending = Jam.roll(self)
 	apply_impulse(global_transform.basis.z * 1.6, global_transform.basis * Vector3(0, 0.02, 0))
 	show_flash()
 	_auto_t = 0.0     # the slide cycles itself
@@ -301,9 +324,9 @@ func _physics_process(delta: float) -> void:
 		_set_slide(clampf(s, 0.0, 1.0))
 		if _auto_t > 0.06 or slide_locked:
 			_auto_t = -1.0
-	elif slide_hand == null and not slide_locked and slide > 0.0:
-		# let go of the slide: the recoil spring slams it home
-		_set_slide(maxf(0.0, slide - delta * 9.0))
+	elif slide_hand == null and not slide_locked and slide > (JAM_SLIDE if jammed else 0.0):
+		# let go of the slide: the recoil spring slams it home (or onto the caught case)
+		_set_slide(maxf(JAM_SLIDE if jammed else 0.0, slide - delta * 9.0))
 	elif slide_locked and slide < 1.0 and slide_hand == null:
 		_set_slide(1.0)
 	_apply_visuals()
@@ -331,7 +354,7 @@ func _apply_visuals() -> void:
 func ammo_text() -> String:
 	var m = mag()
 	var t := "%d+%s" % [1 if chamber == LIVE else 0, str(m.rounds) if m else "-"]
-	return t + (" LOCK" if slide_locked else "")
+	return t + (" LOCK" if slide_locked else "") + (" JAM" if jammed else "")
 
 ## Flat-screen (PC) one-key reload: fresh mag, slide forward on a round.
 func flat_reload() -> void:
@@ -351,5 +374,10 @@ func flat_reload() -> void:
 	slide_locked = false
 	slide = 0.0
 	hammer_cocked = true
+	if jammed:
+		jammed = false
+		if _stovepipe:
+			_stovepipe.visible = false
+		_eject(true)
 	_sfx("m4_ch_return", -3.0, 1.4)
 	_apply_visuals()

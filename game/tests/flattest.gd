@@ -52,6 +52,9 @@ func _fc() -> Node:
 
 func _run() -> void:
 	await frames(60)
+	var _st := get_tree().get_first_node_in_group("settings")
+	if _st:
+		_st.jams = false   # random malfunctions off; the jam tests force them
 	var fc = _fc()
 	check("flat controls active (no headset)", fc != null)
 	if fc == null:

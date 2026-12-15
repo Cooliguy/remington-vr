@@ -52,6 +52,9 @@ func _count(type: String) -> int:
 
 func _run() -> void:
 	await frames(30)
+	var _st := get_tree().get_first_node_in_group("settings")
+	if _st:
+		_st.jams = false   # random malfunctions off; the jam tests force them
 	var net = main.net
 	if role == "host":
 		net.host_room()
