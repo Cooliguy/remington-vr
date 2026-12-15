@@ -400,6 +400,7 @@ func _run() -> void:
 	await _cleanup_tests()
 	await _comfort_tests()
 	await _feel_tests()
+	await _pistol_tests()
 
 	var nd: int = get_tree().get_nodes_in_group("dummies").size()
 	main.menu_action("spawn_dummy")
@@ -1275,3 +1276,104 @@ func _feel_tests() -> void:
 	lc.floats["grip"] = 0.0
 	await frames(10)
 	check("FEEL: counter hides when put down", not lbl.visible)
+
+# ======================================================================= pistol
+func _pistol_tests() -> void:
+	await _unstow_all_but_spawngun()
+	var ps: RigidBody3D = null
+	for g in get_tree().get_nodes_in_group("guns"):
+		if g.get_meta("gun", "") == "pistol":
+			ps = g
+	check("PST: pistol on the bench", ps != null)
+	if ps == null:
+		return
+	check("PST: it comes with a full mag, nothing chambered", ps.mag() != null and ps.mag().rounds == 17 and ps.chamber == ps.EMPTY)
+	await shot("23_pistol_bench", ps.global_position + Vector3(0.25, 0.25, 0.35), ps.global_position)
+	var rc: Node3D = player.right_ctrl
+	var lc: Node3D = player.left_ctrl
+	var rh: RigidBody3D = player.right_hand
+	var lh: RigidBody3D = player.left_hand
+	rh.release(); lh.release()
+	rc.floats["grip"] = 0.0; lc.floats["grip"] = 0.0; rc.floats["trigger"] = 0.0
+	await frames(5)
+	var hold := Transform3D(Basis.looking_at(Vector3(0, 0, -1), Vector3.UP), Vector3(0.6, 1.3, -0.3))
+	ps.global_transform = hold * ps.grip_local().affine_inverse()
+	ps.linear_velocity = Vector3.ZERO
+	rc.global_transform = hold
+	rh.snap_to_controller()
+	await frames(2)
+	rc.floats["grip"] = 1.0
+	await frames(5)
+	check("PST: grip it", rh.held == ps and rh.held_kind == "grip", "%s %s %s" % [rh.held_kind, rh.held, rh.held.get("kind") if rh.held else ""])
+	# rack: grab the rear serrations, pull back 5 cm, let go
+	await _rack_pistol(ps, lc, lh)
+	check("PST: racking chambers a round", ps.chamber == ps.LIVE and ps.mag().rounds == 16 and ps.slide < 0.01, "ch=%d rounds=%d slide=%.2f" % [ps.chamber, ps.mag().rounds, ps.slide])
+	# fire: the slide cycles itself, spent case out, next round in
+	rc.floats["trigger"] = 1.0
+	await frames(3)
+	rc.floats["trigger"] = 0.0
+	await frames(15)
+	check("PST: shot cycles the slide (next round chambered)", ps.chamber == ps.LIVE and ps.mag().rounds == 15 and ps.slide < 0.01, "ch=%d rounds=%d" % [ps.chamber, ps.mag().rounds])
+	var ctr: Label3D = ps.get("_ammo_label")
+	check("PST: ammo counter shows 1+15", ctr != null and ctr.visible and ctr.text == "1+15", ctr.text if ctr else "none")
+	# run it dry -> slide locks back
+	ps.mag().rounds = 1
+	for k in 2:
+		rc.floats["trigger"] = 1.0
+		await frames(3)
+		rc.floats["trigger"] = 0.0
+		await frames(12)
+	check("PST: last shot locks the slide back", ps.slide_locked and ps.slide > 0.95 and ps.chamber == ps.EMPTY, "locked=%s slide=%.2f" % [ps.slide_locked, ps.slide])
+	# A drops the empty mag
+	var old = ps.mag()
+	rc.buttons["ax_button"] = true
+	await frames(2)
+	rc.buttons["ax_button"] = false
+	await frames(40)
+	check("PST: A drops the mag", ps.mag() == null and is_instance_valid(old) and old.host == null)
+	# a fresh mag pushed up into the grip by hand
+	var nm = preload("res://game/content/spawnables.gd").spawn("pmag", main, Transform3D(Basis(), Vector3(0.5, 1.0, 0.0)))
+	await frames(2)
+	var entry: Transform3D = ps.global_transform * preload("res://game/weapons/parts/part.gd").mount_pose(ps.mounts["mag"], 1.0)
+	nm.global_transform = entry
+	lc.global_transform = Transform3D(entry.basis, nm.grab_global())
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(4)
+	var axis_w: Vector3 = ps.global_transform.basis * ps.mounts["mag"].axis
+	var c0: Vector3 = lc.global_position
+	for k in 14:
+		lc.global_position = c0 - axis_w * 0.006 * (k + 1)
+		await frames(1)
+	await frames(6)
+	lc.floats["grip"] = 0.0
+	await frames(6)
+	check("PST: fresh mag clicks in by hand", ps.mag() == nm and nm.locked, "mag=%s" % ps.mag())
+	# slingshot: grab the locked slide and let go -> it flies home on a round
+	lc.global_transform = Transform3D(hold.basis, ps.control_grab_global("slide"))
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(5)
+	lc.floats["grip"] = 0.0
+	await frames(20)
+	check("PST: slingshot the slide -> chambered again", not ps.slide_locked and ps.chamber == ps.LIVE and ps.mag().rounds == 16, "locked=%s ch=%d" % [ps.slide_locked, ps.chamber])
+	await shot("24_pistol_held", rc.global_position + Vector3(0.3, 0.12, 0.3), ps.global_position)
+	rc.floats["grip"] = 0.0
+	await frames(10)
+
+func _rack_pistol(ps: Node, lc: Node3D, lh: RigidBody3D) -> void:
+	lc.global_transform = Transform3D(ps.global_transform.basis, ps.control_grab_global("slide"))
+	lh.snap_to_controller()
+	await frames(2)
+	lc.floats["grip"] = 1.0
+	await frames(4)
+	var c0: Vector3 = lc.global_position
+	var back: Vector3 = ps.global_transform.basis.z.normalized()
+	for k in 12:
+		lc.global_position = c0 + back * 0.0045 * (k + 1)
+		await frames(1)
+	await frames(3)
+	lc.floats["grip"] = 0.0
+	await frames(15)

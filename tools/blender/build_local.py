@@ -9,6 +9,7 @@ exec(open(os.path.join(HERE, "m4.py")).read())
 exec(open(os.path.join(HERE, "texture.py")).read())
 exec(open(os.path.join(HERE, "shotgun.py")).read())
 exec(open(os.path.join(HERE, "spawngun.py")).read())
+exec(open(os.path.join(HERE, "pistol.py")).read())
 import time
 what = sys.argv[1] if len(sys.argv) > 1 else "m4"
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -114,3 +115,17 @@ if what == "spawngun":
     export_glb(os.path.join(ROOT, "game/weapons/spawngun/spawngun.glb"), list(parts.values()))
     render("spg_34", (0.3, -0.25, 0.15), (0, -0.07, -0.02), lens=50)
     render("spg_side", (0.6, 0.06, -0.02), (0, 0.06, -0.02), ortho=0.3)
+
+if what == "pistol":
+    C, parts = build_pistol()
+    LK = {"PST_Poly": "pistol_poly", "PST_Stipple": "stipple", "PST_Slide": "nitride", "PST_Metal": "parkerized",
+          "PST_Recess": "recess", "PST_Brass": "brass", "PST_Copper": "copper", "PST_Sight": "sight_white"}
+    SIZES = {"Frame": 1024, "Slide": 512, "PMag": 256, "PMagRound": 64, "Round9": 64, "Round9Spent": 64}
+    for n, ob in parts.items():
+        bake_object(ob, LK, SIZES[n], "/tmp/renders/tex", "PST_" + n)
+    os.makedirs(os.path.join(ROOT, "game/weapons/pistol"), exist_ok=True)
+    export_glb(os.path.join(ROOT, "game/weapons/pistol/pistol.glb"), list(parts.values()))
+    parts["Round9"].location = G(0.04, -0.06, 0.06); parts["Round9Spent"].location = G(0.06, -0.06, 0.06)
+    render("pst_side", (0.5, -0.03, -0.04), (0, -0.03, -0.04), ortho=0.3)
+    render("pst_34", (0.22, -0.2, 0.1), (0, -0.04, -0.03), lens=50)
+    render("pst_back", (-0.12, 0.25, 0.06), (0, -0.02, 0.0), lens=55)

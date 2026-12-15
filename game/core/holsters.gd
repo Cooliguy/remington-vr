@@ -217,7 +217,7 @@ func is_big(b: Node) -> bool:
 func is_light(b: Node) -> bool:
 	if b.has_method("put_in_sheath") or b.has_meta("light_weapon") or b.has_meta("spawn_gun"):
 		return true
-	return b.has_meta("part") and String(b.kind) == "mag" and b.host == null
+	return b.has_meta("part") and b.has_method("is_mag") and b.is_mag() and b.host == null
 
 func is_holstered(b: Node) -> bool:
 	return b != null and b.has_meta("holstered")
@@ -355,6 +355,8 @@ func pouch_take(hand: Node, palm: Vector3) -> bool:
 			id = "mag"
 		"shotgun":
 			id = "shell12"
+		"pistol":
+			id = "pmag"
 	var main := get_parent()
 	var it: Node3D = Spawn.spawn(id, main, Transform3D(hand.global_transform.basis, palm))
 	if it == null:

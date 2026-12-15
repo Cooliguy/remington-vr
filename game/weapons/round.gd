@@ -14,7 +14,7 @@ static var _round_mesh_556: Mesh = null
 static var _shell_meshes := {}
 
 var spent := false
-var caliber := "3006"   # "3006" | "556" | "12ga"
+var caliber := "3006"   # "3006" | "556" | "12ga" | "9mm"
 var held_by: Node = null
 var _landed := false
 var _age := 0.0
@@ -32,10 +32,10 @@ func _ready() -> void:
 	angular_damp = 0.4
 	contact_monitor = true
 	max_contacts_reported = 1
-	var L := LEN_556 if caliber == "556" else (LEN_12 if caliber == "12ga" else LENGTH)
+	var L := LEN_556 if caliber == "556" else (LEN_12 if caliber == "12ga" else (0.029 if caliber == "9mm" else LENGTH))
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
-	cap.radius = 0.0049 if caliber == "556" else (0.0112 if caliber == "12ga" else 0.0062)
+	cap.radius = 0.0049 if caliber in ["556", "9mm"] else (0.0112 if caliber == "12ga" else 0.0062)
 	cap.height = L * (0.78 if spent and caliber != "12ga" else 1.0)
 	cs.shape = cap
 	cs.basis = Basis(Vector3.RIGHT, PI * 0.5)
@@ -44,6 +44,9 @@ func _ready() -> void:
 	if caliber == "12ga":
 		mass = 0.04
 		mi.mesh = get_shell_mesh(spent)   # centred, crimp towards -Z
+	elif caliber == "9mm":
+		mass = 0.008
+		mi.mesh = load("res://game/weapons/parts/part.gd").m4_mesh("Round9Spent" if spent else "Round9")
 	elif caliber == "556":
 		mass = 0.012
 		mi.mesh = get_556_mesh()   # centred, tip towards -Z

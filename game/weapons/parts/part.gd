@@ -14,6 +14,11 @@ extends RigidBody3D
 
 const LP := preload("res://game/core/lowpoly.gd")
 const M4_MODEL := preload("res://game/weapons/m4/m4.glb")
+const PISTOL_MODEL := preload("res://game/weapons/pistol/pistol.glb")
+const MAG_SPECS := {
+	"mag": {"cap": 30, "caliber": "556"},
+	"pmag": {"cap": 17, "caliber": "9mm"},
+}
 
 const BLACK := Color(0.07, 0.07, 0.08)
 const DARK := Color(0.13, 0.13, 0.14)
@@ -89,6 +94,11 @@ func _ready() -> void:
 			_build_glb("Magazine", 0.13 + 0.012 * rounds)
 			_mag_round = _glb_mesh_instance("MagRound", Vector3(0, -0.0105, 0.05) - Vector3(0, -0.014, 0.05))
 			add_child(_mag_round)
+		"pmag":
+			rounds = mini(rounds, 17)
+			_build_glb("PMag", 0.07 + 0.012 * rounds)
+			_mag_round = _glb_mesh_instance("PMagRound", Vector3.ZERO)
+			add_child(_mag_round)
 		_:
 			if BARRELS.has(kind):
 				var bd: Dictionary = BARRELS[kind]
@@ -143,11 +153,23 @@ func _build_glb(node_name: String, p_mass: float) -> void:
 
 static func m4_mesh(node_name: String) -> Mesh:
 	if _m4_meshes.is_empty():
-		var inst := M4_MODEL.instantiate()
-		for c in inst.find_children("*", "MeshInstance3D", true, false):
-			_m4_meshes[c.name] = c.mesh
-		inst.free()
+		for model in [M4_MODEL, PISTOL_MODEL]:
+			var inst: Node = model.instantiate()
+			for c in inst.find_children("*", "MeshInstance3D", true, false):
+				_m4_meshes[c.name] = c.mesh
+			for c in inst.find_children("*", "Node3D", true, false):
+				# glTF can wrap a mesh in a named node: use the node's name too
+				for cc in c.get_children():
+					if cc is MeshInstance3D and not _m4_meshes.has(c.name):
+						_m4_meshes[c.name] = cc.mesh
+			inst.free()
 	return _m4_meshes.get(node_name)
+
+func is_mag() -> bool:
+	return MAG_SPECS.has(kind)
+
+func mag_cap() -> int:
+	return int(MAG_SPECS.get(kind, {"cap": 30}).cap)
 
 func _glb_mesh_instance(node_name: String, offset: Vector3) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -494,6 +516,9 @@ func _is_ancestor_of_node(n: Node) -> bool:
 # ------------------------------------------------------------------ hand API
 
 func can_grab_point(_k: String, _hand: Node) -> bool:
+	# a seated pistol mag lives inside the grip: the hand takes the gun, A drops the mag
+	if kind == "pmag" and host != null and progress < 0.1:
+		return false
 	return host != null and adjusting_hand == null
 
 func on_hand_grab(hand: Node, k: String) -> void:
@@ -608,7 +633,7 @@ func cycle_mode() -> void:
 			var g := get_gun()
 			if g != self and g.has_method("update_bipod"):
 				g.update_bipod()
-		"mag":
+		"mag", "pmag":
 			_flash_label("%d ROUNDS" % rounds)
 			return
 		_:
@@ -667,7 +692,7 @@ func _physics_process(delta: float) -> void:
 		sync_frozen(self)
 	if host == null:
 		_try_mount()
-		if kind == "mag":
+		if is_mag():
 			_load_loose_rounds()
 	elif adjusting_hand == null:
 		_settle(delta)
@@ -737,15 +762,16 @@ func on_mount_changed(_n: String) -> void:
 	if g != self and g.has_method("on_mount_changed"):
 		g.on_mount_changed("muzzle")
 
-## Loose magazine: push 5.56 rounds into its top one at a time.
+## Loose magazine: push matching rounds (5.56 / 9mm) into its top one at a time.
 var _load_cd := 0.0
 func _load_loose_rounds() -> void:
 	_load_cd = maxf(0.0, _load_cd - get_physics_process_delta_time())
-	if _load_cd > 0.0 or rounds >= 30:
+	if _load_cd > 0.0 or rounds >= mag_cap():
 		return
-	var top := global_transform * Vector3(0, 0.0, 0.05)
+	var top := global_transform * (Vector3(0, 0.0, 0.05) if kind == "mag" else Vector3(0, 0.002, -0.004))
+	var cal: String = MAG_SPECS[kind].caliber
 	for r in get_tree().get_nodes_in_group("rounds"):
-		if r.spent or r.caliber != "556" or r.held_by == null:
+		if r.spent or r.caliber != cal or r.held_by == null:
 			continue
 		if r.global_position.distance_to(top) < 0.035:
 			rounds += 1

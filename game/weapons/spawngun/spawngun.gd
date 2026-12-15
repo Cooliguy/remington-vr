@@ -16,6 +16,7 @@ const CELL := Vector2(0.15, 0.052)
 const ENTRIES := [
 	["dummy", "DUMMY"], ["len", "LEN"], ["thepa", "THEPA"],
 	["remington", "REMINGTON"], ["m4", "M4"], ["shotgun", "SHOTGUN"],
+	["pistol", "PISTOL"], ["pmag", "PISTOL MAG"], ["round9", "9MM x10"],
 	["knife", "KNIFE"], ["round", ".30-06 x5"], ["round556", "5.56 x10"],
 	["mag", "M4 MAG"], ["shell12", "12 GA x6"], ["m4_parts", "M4 PARTS"],
 	["scope", "SCOPE"], ["suppressor", "SUPPRESSOR"], ["bipod", "BIPOD"],
@@ -434,6 +435,8 @@ func spawn_id_at(id: String, at: Vector3, n: Vector3, head: Vector3) -> void:
 			Spawn.spawn_round_row(main, at + up * 0.005, yaw, 10, "round556")
 		"shell12":
 			Spawn.spawn_round_row(main, at + up * 0.005, yaw, 6, "shell12")
+		"round9":
+			Spawn.spawn_round_row(main, at + up * 0.005, yaw, 10, "round9")
 		"m4_parts":
 			Spawn.spawn_m4_parts(main, at + up * 0.03, yaw)
 		_:

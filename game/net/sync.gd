@@ -20,6 +20,7 @@ const TYPES := {
 	"res://game/weapons/remington700/remington.gd": "remington",
 	"res://game/weapons/m4/m4.gd": "m4",
 	"res://game/weapons/shotgun/shotgun.gd": "shotgun",
+	"res://game/weapons/pistol/pistol.gd": "pistol",
 	"res://game/weapons/knife/knife.gd": "knife",
 	"res://game/weapons/spawngun/spawngun.gd": "spawngun",
 	"res://game/weapons/parts/part.gd": "part",
@@ -166,7 +167,7 @@ func net_state(n: Node) -> Dictionary:
 			if n.host != null:
 				hr = host_ref(n.host)
 			var d := {"h": hr, "m": n.mount_name, "p": snappedf(n.progress, 0.001), "l": n.locked}
-			if n.kind == "mag":
+			if n.is_mag():
 				d["r"] = n.rounds
 			return d
 		"remington":
@@ -175,6 +176,8 @@ func net_state(n: Node) -> Dictionary:
 			return {"c": n.chamber, "bo": n.bolt_open, "se": n.selector, "pi": snappedf(n.pin_out, 0.01), "hi": snappedf(n.hinge, 0.01)}
 		"shotgun":
 			return {"c": n.chambers.duplicate(), "la": n.latched, "an": snappedf(n.ang, 0.01)}
+		"pistol":
+			return {"c": n.chamber, "sl": snappedf(n.slide, 0.02), "lk": n.slide_locked}
 		"dummy":
 			return {"sv": n.severed.keys(), "hp": snappedf(n.health, 1.0), "dd": n.dead}
 	return {}
@@ -241,6 +244,9 @@ func apply_state(n: Node, s: Dictionary) -> void:
 		"shotgun":
 			n.chambers = (s.c as Array).duplicate(); n.latched = bool(s.la); n.ang = float(s.an)
 			n._apply_visuals()
+		"pistol":
+			n.chamber = int(s.c); n.slide = float(s.sl); n.slide_locked = bool(s.lk)
+			n._apply_visuals()
 		"dummy":
 			for part in s.get("sv", []):
 				if not n.severed.has(part):
@@ -259,6 +265,9 @@ func _spawn_recipe(id: int, r: Array) -> Node:
 			n = Spawn.spawn(String(r[1]) if String(r[1]) != "default" else "dummy", main, xf)
 		"m4":
 			n = Spawn.M4.new()           # bare: its parts come as their own objects
+			main.add_child(n)
+		"pistol":
+			n = Spawn.Pistol.new()       # bare: its mag comes as its own object
 			main.add_child(n)
 		"part":
 			n = Spawn.spawn(String(r[1]), main, xf)

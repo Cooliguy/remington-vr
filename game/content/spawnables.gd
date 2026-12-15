@@ -10,9 +10,10 @@ const M4 := preload("res://game/weapons/m4/m4.gd")
 const Knife := preload("res://game/weapons/knife/knife.gd")
 const Shotgun := preload("res://game/weapons/shotgun/shotgun.gd")
 const SpawnGun := preload("res://game/weapons/spawngun/spawngun.gd")
+const Pistol := preload("res://game/weapons/pistol/pistol.gd")
 ## every removable part kind (scope/suppressor/bipod/laser fit the Remington; all but the bipod fit the M4)
 const PARTS := ["scope", "suppressor", "bipod", "laser", "flash_hider", "barrel_10", "barrel_14", "barrel_20",
-	"mag", "bcg", "charging_handle"]
+	"mag", "bcg", "charging_handle", "pmag"]
 
 static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 	match id:
@@ -29,10 +30,12 @@ static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 			parent.add_child(g)
 			g.global_transform = xf
 			return g
-		"round", "round556", "shell12":
+		"round", "round556", "shell12", "round9":
 			var r: RigidBody3D = RoundScript.new()
 			if id == "round556":
 				r.caliber = "556"
+			elif id == "round9":
+				r.caliber = "9mm"
 			elif id == "shell12":
 				r.caliber = "12ga"
 			parent.add_child(r)
@@ -44,6 +47,14 @@ static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 			m.global_transform = xf
 			m.assemble_default(func(k: String): return spawn(k, parent, xf))
 			return m
+		"pistol":
+			var ps: RigidBody3D = Pistol.new()
+			parent.add_child(ps)
+			ps.global_transform = xf
+			var pm = spawn("pmag", parent, xf)
+			if pm:
+				pm.seat_on(ps, "mag")
+			return ps
 		"spawngun":
 			var spg: RigidBody3D = SpawnGun.new()
 			parent.add_child(spg)
@@ -71,7 +82,7 @@ static func spawn(id: String, parent: Node3D, xf: Transform3D) -> Node3D:
 ## A row of loose rounds lying on a surface, pointing sideways.
 static func spawn_round_row(parent: Node3D, center: Vector3, yaw: float, count := 10, id := "round") -> void:
 	var basis := Basis(Vector3.UP, yaw)
-	var gap := 0.017 if id == "round556" else (0.03 if id == "shell12" else 0.022)
+	var gap := 0.017 if id in ["round556", "round9"] else (0.03 if id == "shell12" else 0.022)
 	for i in count:
 		var off := Basis(Vector3.UP, yaw) * Vector3((i - (count - 1) * 0.5) * gap, 0.0115 if id == "shell12" else 0.0065, 0)
 		spawn(id, parent, Transform3D(basis, center + off))

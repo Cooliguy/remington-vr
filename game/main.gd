@@ -126,6 +126,10 @@ func _spawn_start_props() -> void:
 	var b3: Vector3 = world.bench3_top
 	Spawn.spawn("shotgun", self, Transform3D(rifle_basis, b3 + Vector3(0.0, 0.05, 0.05)))
 	Spawn.spawn_round_row(self, b3 + Vector3(0.0, 0.0, -0.22), 0.0, 8, "shell12")
+	# pistol + a spare mag + a row of 9mm at the right end of the shotgun bench
+	Spawn.spawn("pistol", self, Transform3D(Basis(Vector3.BACK, PI * 0.5), b3 + Vector3(0.62, 0.03, 0.12)))
+	Spawn.spawn("pmag", self, Transform3D(Basis(Vector3.BACK, PI * 0.5), b3 + Vector3(0.78, 0.02, 0.12)))
+	Spawn.spawn_round_row(self, b3 + Vector3(0.66, 0.0, -0.08), 0.0, 10, "round9")
 	Spawn.spawn("dummy", self, Transform3D(Basis(), Vector3(0.0, 0.0, -4.5)))
 	# the crew: Len (smoking) and Thepa, facing the bench
 	Spawn.spawn("len", self, Transform3D(Basis(Vector3.UP, 0.5), Vector3(-2.6, 0.0, -3.0)))
